@@ -4,8 +4,8 @@
   "sideEffects": false,
   "type": "module",
   "scripts": {
-    "build": "npx prisma generate && remix vite:build",
-    "dev": "prisma generate && remix vite:dev",
+    "build": "npx prisma generate && npx remix vite:build",
+    "dev": "npx prisma generate && npx remix vite:dev",
     "app:dev": "shopify app dev",
     "setup": "npx prisma generate && npx prisma migrate deploy",
     "start": "remix-serve ./build/server/index.js",
