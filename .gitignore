@@ -1,0 +1,11 @@
+node_modules/
+build/
+.env
+.cache/
+dist/
+.shopify/
+prisma/*.db
+prisma/*.db-journal
+*.log
+.DS_Store
+Thumbs.db
