@@ -65,11 +65,11 @@ export const PRODUCTS_WITH_INVENTORY_QUERY = `
 `;
 
 export const COLLECTION_PRODUCTS_QUERY = `
-  query getCollectionProducts($collectionId: ID!, $first: Int!, $after: String) {
+  query getCollectionProducts($collectionId: ID!, $first: Int!, $after: String, $query: String) {
     collection(id: $collectionId) {
       id
       title
-      products(first: $first, after: $after) {
+      products(first: $first, after: $after, query: $query) {
         edges {
           node {
             id
@@ -169,11 +169,11 @@ export const PRODUCTS_FOR_PRICING_QUERY = `
 `;
 
 export const COLLECTION_PRODUCTS_FOR_PRICING_QUERY = `
-  query getCollectionProductsForPricing($collectionId: ID!, $first: Int!, $after: String) {
+  query getCollectionProductsForPricing($collectionId: ID!, $first: Int!, $after: String, $query: String) {
     collection(id: $collectionId) {
       id
       title
-      products(first: $first, after: $after) {
+      products(first: $first, after: $after, query: $query) {
         edges {
           node {
             id
@@ -285,31 +285,56 @@ export const PRODUCT_TAGS_QUERY = `
 /**
  * Builds a Shopify search query string from filter parameters.
  * @param {Object} filters - Filter parameters
- * @param {string} filters.filterType - Type of filter (all, collection, tags, title, type, vendor, sku)
- * @param {string} filters.filterValue - The filter value
  * @returns {string} Shopify query string
  */
 export function buildProductQuery(filters) {
-  const { filterType, filterValue } = filters;
+  if (!filters) return "";
 
-  if (!filterType || filterType === "all" || !filterValue) {
-    return "";
+  // Support legacy single filter fallback if no multi-condition fields are present
+  if (
+    !filters.tag &&
+    !filters.productType &&
+    !filters.vendor &&
+    !filters.search &&
+    filters.filterType &&
+    filters.filterType !== "all" &&
+    filters.filterValue
+  ) {
+    switch (filters.filterType) {
+      case "tags":
+        return `tag:${filters.filterValue}`;
+      case "title":
+        return `title:*${filters.filterValue}*`;
+      case "type":
+        return `product_type:${filters.filterValue}`;
+      case "vendor":
+        return `vendor:${filters.filterValue}`;
+      case "sku":
+        return `sku:*${filters.filterValue}*`;
+      default:
+        return "";
+    }
   }
 
-  switch (filterType) {
-    case "tags":
-      return `tag:${filterValue}`;
-    case "title":
-      return `title:*${filterValue}*`;
-    case "type":
-      return `product_type:${filterValue}`;
-    case "vendor":
-      return `vendor:${filterValue}`;
-    case "sku":
-      return `sku:*${filterValue}*`;
-    default:
-      return "";
+  const conditions = [];
+
+  if (filters.tag) {
+    const tags = filters.tag.split(",").map((t) => t.trim()).filter(Boolean);
+    tags.forEach((t) => conditions.push(`tag:${t}`));
   }
+  if (filters.productType) {
+    conditions.push(`product_type:${filters.productType}`);
+  }
+  if (filters.vendor) {
+    conditions.push(`vendor:${filters.vendor}`);
+  }
+  if (filters.search) {
+    conditions.push(`(title:*${filters.search}* OR sku:*${filters.search}*)`);
+  }
+
+  if (conditions.length === 0) return "";
+  const joiner = filters.logic === "OR" ? " OR " : " AND ";
+  return conditions.join(joiner);
 }
 
 /**
@@ -358,11 +383,54 @@ export function flattenProductData(products, selectedLocationId) {
 }
 
 /**
+ * Groups products and their variants into a single row structure for the compact spreadsheet view.
+ */
+export function groupProductsForSpreadsheet(products, selectedLocationId) {
+  return products.map((product) => {
+    const variants = (product.variants || []).map((variant) => {
+      const inventoryLevel = variant.inventoryItem?.inventoryLevels?.find(
+        (level) => !selectedLocationId || level.location.id === selectedLocationId
+      );
+      const availableQty =
+        inventoryLevel?.quantities?.find((q) => q.name === "available")
+          ?.quantity ?? 0;
+
+      return {
+        variantId: variant.id,
+        variantTitle: variant.title,
+        sku: variant.sku || "",
+        price: variant.price,
+        compareAtPrice: variant.compareAtPrice,
+        inventoryItemId: variant.inventoryItem?.id,
+        tracked: variant.inventoryItem?.tracked ?? false,
+        locationId: inventoryLevel?.location?.id || selectedLocationId,
+        locationName: inventoryLevel?.location?.name || "",
+        currentQuantity: availableQty,
+        displayName: variant.title,
+      };
+    });
+
+    return {
+      productId: product.id,
+      productTitle: product.title,
+      productImage: product.featuredImage?.url || null,
+      productType: product.productType || "",
+      vendor: product.vendor || "",
+      variants,
+      totalInventory: variants.reduce((sum, v) => sum + v.currentQuantity, 0),
+    };
+  });
+}
+
+/**
  * Normalizes the GraphQL edges/nodes structure into a flat array.
  */
 export function normalizeEdges(data) {
   if (!data?.edges) return [];
   return data.edges.map((edge) => {
+    if (typeof edge.node !== "object" || edge.node === null) {
+      return edge.node;
+    }
     const node = { ...edge.node };
     // Recursively normalize nested edges
     for (const key of Object.keys(node)) {

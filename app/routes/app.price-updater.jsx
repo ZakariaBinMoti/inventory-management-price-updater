@@ -64,18 +64,20 @@ export const loader = async ({ request }) => {
 
   const collections = normalizeEdges(collectionsData.data?.collections).map(
     (c) => ({
-      id: c.id,
+      id: String(c.id),
       title: c.title,
       productsCount: c.productsCount?.count,
     })
   );
-  const productTypes = normalizeEdges(
-    typesData.data?.shop?.productTypes
-  ).filter(Boolean);
-  const vendors = normalizeEdges(vendorsData.data?.shop?.productVendors).filter(
-    Boolean
-  );
-  const tags = normalizeEdges(tagsData.data?.shop?.productTags).filter(Boolean);
+  const productTypes = normalizeEdges(typesData.data?.shop?.productTypes)
+    .filter(Boolean)
+    .map(String);
+  const vendors = normalizeEdges(vendorsData.data?.shop?.productVendors)
+    .filter(Boolean)
+    .map(String);
+  const tags = normalizeEdges(tagsData.data?.shop?.productTags)
+    .filter(Boolean)
+    .map(String);
 
   return json({
     collections,
@@ -92,6 +94,12 @@ export const action = async ({ request }) => {
   const formData = await request.formData();
   const intent = formData.get("intent");
 
+  const collectionId = formData.get("collectionId") || (formData.get("filterType") === "collection" ? formData.get("filterValue") : "") || "";
+  const productType = formData.get("productType") || "";
+  const vendor = formData.get("vendor") || "";
+  const tag = formData.get("tag") || "";
+  const search = formData.get("search") || "";
+  const logic = formData.get("logic") || "AND";
   const filterType = formData.get("filterType") || "all";
   const filterValue = formData.get("filterValue") || "";
   const priceAction = formData.get("priceAction");
@@ -101,16 +109,16 @@ export const action = async ({ request }) => {
     formData.get("updateCompareAtPrice") === "true";
 
   // Build query
-  const query = buildProductQuery({ filterType, filterValue });
+  const query = buildProductQuery({ collectionId, productType, vendor, tag, search, logic, filterType, filterValue });
 
   // Determine which query template to use
-  const isCollectionFilter = filterType === "collection" && filterValue;
+  const isCollectionFilter = Boolean(collectionId);
   const queryTemplate = isCollectionFilter
     ? COLLECTION_PRODUCTS_FOR_PRICING_QUERY
     : PRODUCTS_FOR_PRICING_QUERY;
 
   const baseVariables = isCollectionFilter
-    ? { collectionId: filterValue }
+    ? { collectionId, query: query || null }
     : { query: query || null };
 
   if (intent === "preview") {
@@ -285,6 +293,7 @@ export default function PriceUpdater() {
   const isSubmitting = navigation.state === "submitting";
 
   // State
+  const [filters, setFilters] = useState({});
   const [filterType, setFilterType] = useState("all");
   const [filterValue, setFilterValue] = useState("");
   const [priceAction, setPriceAction] = useState("increase_percent");
@@ -315,6 +324,12 @@ export default function PriceUpdater() {
     formData.set("intent", "preview");
     formData.set("filterType", filterType);
     formData.set("filterValue", filterValue);
+    if (filters.collectionId) formData.set("collectionId", filters.collectionId);
+    if (filters.productType) formData.set("productType", filters.productType);
+    if (filters.vendor) formData.set("vendor", filters.vendor);
+    if (filters.tag) formData.set("tag", filters.tag);
+    if (filters.search) formData.set("search", filters.search);
+    if (filters.logic) formData.set("logic", filters.logic);
     formData.set("priceAction", priceAction);
     formData.set("actionValue", actionValue);
     formData.set("updateMainPrice", String(updateMainPrice));
@@ -323,6 +338,7 @@ export default function PriceUpdater() {
   }, [
     filterType,
     filterValue,
+    filters,
     priceAction,
     actionValue,
     updateMainPrice,
@@ -335,6 +351,12 @@ export default function PriceUpdater() {
     formData.set("intent", "apply");
     formData.set("filterType", filterType);
     formData.set("filterValue", filterValue);
+    if (filters.collectionId) formData.set("collectionId", filters.collectionId);
+    if (filters.productType) formData.set("productType", filters.productType);
+    if (filters.vendor) formData.set("vendor", filters.vendor);
+    if (filters.tag) formData.set("tag", filters.tag);
+    if (filters.search) formData.set("search", filters.search);
+    if (filters.logic) formData.set("logic", filters.logic);
     formData.set("priceAction", priceAction);
     formData.set("actionValue", actionValue);
     formData.set("updateMainPrice", String(updateMainPrice));
@@ -343,6 +365,7 @@ export default function PriceUpdater() {
   }, [
     filterType,
     filterValue,
+    filters,
     priceAction,
     actionValue,
     updateMainPrice,
@@ -394,6 +417,7 @@ export default function PriceUpdater() {
 
   return (
     <Page
+      fullWidth
       title="Price Updater"
       subtitle="Update product prices in bulk"
     >
@@ -447,10 +471,8 @@ export default function PriceUpdater() {
                   </InlineStack>
                   <Divider />
                   <ProductFilter
-                    filterType={filterType}
-                    filterValue={filterValue}
-                    onFilterTypeChange={setFilterType}
-                    onFilterValueChange={setFilterValue}
+                    filters={filters}
+                    onFilterChange={setFilters}
                     collections={collections}
                     productTypes={productTypes}
                     vendors={vendors}

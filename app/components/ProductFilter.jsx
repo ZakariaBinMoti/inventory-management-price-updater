@@ -1,181 +1,211 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import {
   InlineStack,
   Select,
   TextField,
   Tag,
   BlockStack,
+  Card,
+  Button,
+  Text,
+  RadioButton,
+  Box,
+  Divider,
 } from "@shopify/polaris";
 
-
 /**
- * Shared product filter component used by both Inventory Management and Price Updater.
- *
- * Props:
- * - filterType: string - Current filter type (all, collection, tags, title, type, vendor, sku)
- * - filterValue: string - Current filter value
- * - onFilterTypeChange: (value) => void
- * - onFilterValueChange: (value) => void
- * - collections: Array<{ id, title }> - Available collections
- * - productTypes: Array<string> - Available product types
- * - vendors: Array<string> - Available vendors
- * - tags: Array<string> - Available tags
- * - compact: boolean - If true, renders in a more compact layout
+ * Multi-Condition Product Filter Component
+ * Supports simultaneous filtering by Collection, Product Type, Vendor, Tags, and Search
+ * with AND / OR logic.
  */
 export default function ProductFilter({
-  filterType = "all",
-  filterValue = "",
-  onFilterTypeChange,
-  onFilterValueChange,
+  filters = {},
+  onFilterChange,
   collections = [],
   productTypes = [],
   vendors = [],
   tags = [],
-  compact = false,
 }) {
-  const filterTypeOptions = [
-    { label: "All Products", value: "all" },
-    { label: "By Collection", value: "collection" },
-    { label: "By Tags", value: "tags" },
-    { label: "By Product Title", value: "title" },
-    { label: "By Product Type", value: "type" },
-    { label: "By Vendor", value: "vendor" },
-    { label: "By SKU", value: "sku" },
-  ];
+  const {
+    collectionId = "",
+    productType = "",
+    vendor = "",
+    tag = "",
+    search = "",
+    logic = "AND",
+  } = filters;
 
-  const handleFilterTypeChange = useCallback(
-    (value) => {
-      onFilterTypeChange(value);
-      onFilterValueChange(""); // Reset value when type changes
+  const handleFieldChange = useCallback(
+    (field, value) => {
+      onFilterChange({
+        ...filters,
+        [field]: value,
+      });
     },
-    [onFilterTypeChange, onFilterValueChange]
+    [filters, onFilterChange]
   );
 
-  // Render the appropriate value input based on filter type
-  const renderFilterValueInput = () => {
-    switch (filterType) {
-      case "all":
-        return null;
+  const handleClearAll = useCallback(() => {
+    onFilterChange({
+      collectionId: "",
+      productType: "",
+      vendor: "",
+      tag: "",
+      search: "",
+      logic: "AND",
+    });
+  }, [onFilterChange]);
 
-      case "collection":
-        return (
-          <Select
-            label="Collection"
-            labelHidden
-            options={[
-              { label: "Select a collection...", value: "" },
-              ...collections.map((c) => ({
-                label: `${c.title} (${c.productsCount ?? ""})`,
-                value: c.id,
-              })),
-            ]}
-            value={filterValue}
-            onChange={onFilterValueChange}
-          />
-        );
-
-      case "tags":
-        return (
-          <Select
-            label="Tag"
-            labelHidden
-            options={[
-              { label: "Select a tag...", value: "" },
-              ...tags.map((t) => ({ label: t, value: t })),
-            ]}
-            value={filterValue}
-            onChange={onFilterValueChange}
-          />
-        );
-
-      case "title":
-        return (
-          <TextField
-            label="Search by title"
-            labelHidden
-            value={filterValue}
-            onChange={onFilterValueChange}
-            placeholder="Enter product title..."
-            autoComplete="off"
-            clearButton
-            onClearButtonClick={() => onFilterValueChange("")}
-          />
-        );
-
-      case "type":
-        return (
-          <Select
-            label="Product Type"
-            labelHidden
-            options={[
-              { label: "Select a product type...", value: "" },
-              ...productTypes.map((t) => ({ label: t, value: t })),
-            ]}
-            value={filterValue}
-            onChange={onFilterValueChange}
-          />
-        );
-
-      case "vendor":
-        return (
-          <Select
-            label="Vendor"
-            labelHidden
-            options={[
-              { label: "Select a vendor...", value: "" },
-              ...vendors.map((v) => ({ label: v, value: v })),
-            ]}
-            value={filterValue}
-            onChange={onFilterValueChange}
-          />
-        );
-
-      case "sku":
-        return (
-          <TextField
-            label="Search by SKU"
-            labelHidden
-            value={filterValue}
-            onChange={onFilterValueChange}
-            placeholder="Enter SKU..."
-            autoComplete="off"
-            clearButton
-            onClearButtonClick={() => onFilterValueChange("")}
-          />
-        );
-
-      default:
-        return null;
-    }
-  };
+  const activeFilterCount = [
+    collectionId,
+    productType,
+    vendor,
+    tag,
+    search,
+  ].filter(Boolean).length;
 
   return (
-    <BlockStack gap="300">
-      <InlineStack gap="300" align="start" blockAlign="end" wrap>
-        <div style={{ minWidth: "200px" }}>
-          <Select
-            label="Filter products"
-            options={filterTypeOptions}
-            value={filterType}
-            onChange={handleFilterTypeChange}
-          />
-        </div>
-        {filterType !== "all" && (
-          <div style={{ minWidth: "280px", flex: 1 }}>
-            {renderFilterValueInput()}
-          </div>
-        )}
-      </InlineStack>
-      {filterType !== "all" && filterValue && (
-        <InlineStack gap="200">
-          <Tag onRemove={() => onFilterValueChange("")}>
-            {filterType === "collection"
-              ? collections.find((c) => c.id === filterValue)?.title ||
-                filterValue
-              : filterValue}
-          </Tag>
+    <Card>
+      <BlockStack gap="400">
+        <InlineStack align="space-between" blockAlign="center">
+          <Text variant="headingMd" as="h3">
+            Filter Products
+          </Text>
+          {activeFilterCount > 0 && (
+            <Button variant="plain" onClick={handleClearAll}>
+              Clear all ({activeFilterCount})
+            </Button>
+          )}
         </InlineStack>
-      )}
-    </BlockStack>
+
+        <Box padding="200" background="bg-surface-secondary" borderRadius="200">
+          <BlockStack gap="300">
+            <Text variant="bodySm" fontWeight="bold">
+              Match Logic:
+            </Text>
+            <InlineStack gap="400">
+              <RadioButton
+                label="Match ALL selected filters (AND)"
+                checked={logic === "AND"}
+                id="logic-and"
+                name="logic"
+                onChange={() => handleFieldChange("logic", "AND")}
+              />
+              <RadioButton
+                label="Match ANY selected filter (OR)"
+                checked={logic === "OR"}
+                id="logic-or"
+                name="logic"
+                onChange={() => handleFieldChange("logic", "OR")}
+              />
+            </InlineStack>
+          </BlockStack>
+        </Box>
+
+        <InlineStack gap="300" wrap>
+          <div style={{ flex: "1 1 200px", minWidth: "180px" }}>
+            <Select
+              label="Collection"
+              options={[
+                { label: "All Collections", value: "" },
+                ...collections.map((c) => ({
+                  label: `${c.title} (${c.productsCount ?? ""})`,
+                  value: String(c.id),
+                })),
+              ]}
+              value={String(collectionId || "")}
+              onChange={(val) => handleFieldChange("collectionId", val)}
+            />
+          </div>
+
+          <div style={{ flex: "1 1 180px", minWidth: "160px" }}>
+            <Select
+              label="Product Type"
+              options={[
+                { label: "All Types", value: "" },
+                ...productTypes.map((t) => ({ label: String(t), value: String(t) })),
+              ]}
+              value={String(productType || "")}
+              onChange={(val) => handleFieldChange("productType", val)}
+            />
+          </div>
+
+          <div style={{ flex: "1 1 180px", minWidth: "160px" }}>
+            <Select
+              label="Vendor"
+              options={[
+                { label: "All Vendors", value: "" },
+                ...vendors.map((v) => ({ label: String(v), value: String(v) })),
+              ]}
+              value={String(vendor || "")}
+              onChange={(val) => handleFieldChange("vendor", val)}
+            />
+          </div>
+
+          <div style={{ flex: "1 1 180px", minWidth: "160px" }}>
+            <Select
+              label="Tag"
+              options={[
+                { label: "All Tags", value: "" },
+                ...tags.map((t) => ({ label: String(t), value: String(t) })),
+              ]}
+              value={String(tag || "")}
+              onChange={(val) => handleFieldChange("tag", val)}
+            />
+          </div>
+
+          <div style={{ flex: "2 1 240px", minWidth: "200px" }}>
+            <TextField
+              label="Search Title or SKU"
+              value={String(search || "")}
+              onChange={(val) => handleFieldChange("search", val)}
+              placeholder="e.g. shirt, SKU-101..."
+              clearButton
+              onClearButtonClick={() => handleFieldChange("search", "")}
+              autoComplete="off"
+            />
+          </div>
+        </InlineStack>
+
+        {activeFilterCount > 0 && (
+          <>
+            <Divider />
+            <InlineStack gap="200" wrap align="start" blockAlign="center">
+              <Text variant="bodySm" tone="subdued">
+                Active:
+              </Text>
+              {collectionId && (
+                <Tag onRemove={() => handleFieldChange("collectionId", "")}>
+                  {`Collection: ${
+                    collections.find((c) => String(c.id) === String(collectionId))?.title ||
+                    collectionId
+                  }`}
+                </Tag>
+              )}
+              {productType && (
+                <Tag onRemove={() => handleFieldChange("productType", "")}>
+                  {`Type: ${productType}`}
+                </Tag>
+              )}
+              {vendor && (
+                <Tag onRemove={() => handleFieldChange("vendor", "")}>
+                  {`Vendor: ${vendor}`}
+                </Tag>
+              )}
+              {tag && (
+                <Tag onRemove={() => handleFieldChange("tag", "")}>
+                  {`Tag: ${tag}`}
+                </Tag>
+              )}
+              {search && (
+                <Tag onRemove={() => handleFieldChange("search", "")}>
+                  {`Search: "${search}"`}
+                </Tag>
+              )}
+            </InlineStack>
+          </>
+        )}
+      </BlockStack>
+    </Card>
   );
 }
