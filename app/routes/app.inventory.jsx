@@ -471,13 +471,13 @@ export default function InventoryManagement() {
               </p>
             </EmptyState>
           ) : (
-            <div style={{ overflowX: "auto", width: "100%" }}>
+            <div className="spreadsheet-table-wrapper">
               <table style={styles.table}>
                 <thead>
                   <tr>
-                    <th style={{ ...styles.th, ...styles.thNum }}>#</th>
-                    <th style={{ ...styles.th, ...styles.thImage }}>Image</th>
-                    <th style={{ ...styles.th, ...styles.thProduct }}>
+                    <th className="sticky-col-num" style={{ ...styles.th, ...styles.thNum }}>#</th>
+                    <th className="sticky-col-img" style={{ ...styles.th, ...styles.thImage }}>Image</th>
+                    <th className="sticky-col-info" style={{ ...styles.th, ...styles.thProduct }}>
                       Product Info
                     </th>
                     {variantHeaders.map((header, idx) => (
@@ -526,13 +526,13 @@ export default function InventoryManagement() {
                           ...(rowModified ? styles.trChanged : {}),
                         }}
                       >
-                        <td style={{ ...styles.td, ...styles.tdNum }}>
+                        <td className="sticky-col-num" style={{ ...styles.td, ...styles.tdNum }}>
                           <Text variant="bodySm" tone="subdued">
                             {index + 1}
                           </Text>
                         </td>
 
-                        <td style={{ ...styles.td, ...styles.tdImage }}>
+                        <td className="sticky-col-img" style={{ ...styles.td, ...styles.tdImage }}>
                           {row.productImage ? (
                             <Thumbnail
                               source={row.productImage}
@@ -548,7 +548,7 @@ export default function InventoryManagement() {
                           )}
                         </td>
 
-                        <td style={{ ...styles.td, ...styles.tdProduct }}>
+                        <td className="sticky-col-info" style={{ ...styles.td, ...styles.tdProduct }}>
                           <BlockStack gap="050">
                             <Text variant="bodyMd" fontWeight="bold">
                               {row.productTitle}

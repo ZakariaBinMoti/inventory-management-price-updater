@@ -595,7 +595,7 @@ export default function PriceUpdater() {
               </Card>
 
               {/* Action Buttons */}
-              <InlineStack gap="300" align="end">
+              <div className="price-updater-actions" style={{ display: "flex", justifyContent: "flex-end", gap: "12px" }}>
                 <Button
                   onClick={handlePreview}
                   disabled={!actionValue || (!updateMainPrice && !updateCompareAtPrice) || isSubmitting}
@@ -611,7 +611,7 @@ export default function PriceUpdater() {
                 >
                   Apply Changes
                 </Button>
-              </InlineStack>
+              </div>
             </BlockStack>
           </Layout.Section>
 
@@ -626,13 +626,18 @@ export default function PriceUpdater() {
 
                 {/* Summary */}
                 <BlockStack gap="200">
-                  <InlineStack align="space-between">
+                  <InlineStack align="space-between" wrap>
                     <Text tone="subdued">Filter:</Text>
-                    <Badge>
-                      {filterType === "all"
-                        ? "All products"
-                        : `${filterType}: ${filterValue || "not set"}`}
-                    </Badge>
+                    <InlineStack gap="100" wrap>
+                      {Object.entries(filters || {})
+                        .filter(([k, v]) => v && k !== "logic" && k !== "filterType" && k !== "filterValue")
+                        .map(([k, v]) => (
+                          <Badge key={k}>{`${k}: ${v}`}</Badge>
+                        ))}
+                      {Object.entries(filters || {}).filter(([k, v]) => v && k !== "logic" && k !== "filterType" && k !== "filterValue").length === 0 && (
+                        <Badge>All products</Badge>
+                      )}
+                    </InlineStack>
                   </InlineStack>
                   <InlineStack align="space-between">
                     <Text tone="subdued">Action:</Text>
@@ -666,7 +671,7 @@ export default function PriceUpdater() {
                     </Text>
                     <Divider />
 
-                    <div style={{ overflowX: "auto" }}>
+                    <div className="preview-table-wrapper">
                       <table style={previewTableStyles.table}>
                         <thead>
                           <tr>

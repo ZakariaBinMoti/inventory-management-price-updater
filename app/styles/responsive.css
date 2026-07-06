@@ -1,0 +1,146 @@
+/* ─── Global Responsive & Mobile Optimization Styles ─── */
+
+/* 1. Touch Targets & iOS Auto-Zoom Prevention */
+@media (max-width: 768px) {
+  input[type="text"],
+  input[type="number"],
+  input[type="email"],
+  input[type="password"],
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+  
+  button,
+  .Polaris-Button,
+  .Polaris-Select__Input {
+    min-height: 44px;
+  }
+}
+
+/* 2. Responsive Filter Grid (ProductFilter) */
+.responsive-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+@media (max-width: 600px) {
+  .responsive-filter-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 3. Spreadsheet Table Mobile Responsiveness */
+.spreadsheet-table-wrapper {
+  overflow-x: auto;
+  width: 100%;
+  -webkit-overflow-scrolling: touch;
+  position: relative;
+}
+
+/* Sticky left columns for desktop & mobile */
+.sticky-col-num {
+  position: sticky !important;
+  left: 0 !important;
+  z-index: 5 !important;
+  background-color: #ffffff !important;
+  width: 45px !important;
+  min-width: 45px !important;
+  max-width: 45px !important;
+}
+
+.sticky-col-img {
+  position: sticky !important;
+  left: 45px !important;
+  z-index: 5 !important;
+  background-color: #ffffff !important;
+  width: 60px !important;
+  min-width: 60px !important;
+  max-width: 60px !important;
+}
+
+.sticky-col-info {
+  position: sticky !important;
+  left: 105px !important;
+  z-index: 5 !important;
+  background-color: #ffffff !important;
+  min-width: 200px !important;
+  max-width: 280px !important;
+  box-shadow: 4px 0 8px -2px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* Sticky headers for those columns */
+th.sticky-col-num {
+  top: 0 !important;
+  z-index: 10 !important;
+  background-color: #f6f6f7 !important;
+}
+
+th.sticky-col-img {
+  top: 0 !important;
+  z-index: 10 !important;
+  background-color: #f6f6f7 !important;
+}
+
+th.sticky-col-info {
+  top: 0 !important;
+  z-index: 10 !important;
+  background-color: #f6f6f7 !important;
+}
+
+/* Mobile screen table adjustments (< 768px) */
+@media (max-width: 768px) {
+  .spreadsheet-table-wrapper table th,
+  .spreadsheet-table-wrapper table td {
+    padding: 8px 8px !important;
+  }
+  
+  /* Hide row numbers on mobile to save screen width */
+  .sticky-col-num {
+    display: none !important;
+  }
+  
+  /* Image becomes leftmost column */
+  .sticky-col-img {
+    left: 0 !important;
+    width: 50px !important;
+    min-width: 50px !important;
+    max-width: 50px !important;
+  }
+  
+  /* Product info sits right next to image */
+  .sticky-col-info {
+    left: 50px !important;
+    min-width: 150px !important;
+    max-width: 180px !important;
+  }
+  
+  th.sticky-col-img {
+    left: 0 !important;
+  }
+  
+  th.sticky-col-info {
+    left: 50px !important;
+  }
+}
+
+/* 4. Price Updater Mobile Responsiveness */
+@media (max-width: 768px) {
+  .price-updater-actions {
+    display: flex !important;
+    flex-direction: column !important;
+    width: 100% !important;
+    gap: 12px !important;
+  }
+  .price-updater-actions button,
+  .price-updater-actions .Polaris-Button {
+    width: 100% !important;
+  }
+  .preview-table-wrapper {
+    overflow-x: auto;
+    width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+}

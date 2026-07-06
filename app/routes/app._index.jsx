@@ -51,7 +51,7 @@ export default function Dashboard() {
   const { totalProducts } = useLoaderData();
 
   return (
-    <Page title="Dashboard">
+    <Page fullWidth title="Dashboard">
       <BlockStack gap="500">
         {/* Welcome Banner */}
         <Banner tone="info" title="Welcome to Inventory Management & Price Updater">

@@ -102,8 +102,8 @@ export default function ProductFilter({
           </BlockStack>
         </Box>
 
-        <InlineStack gap="300" wrap>
-          <div style={{ flex: "1 1 200px", minWidth: "180px" }}>
+        <div className="responsive-filter-grid">
+          <div>
             <Select
               label="Collection"
               options={[
@@ -118,7 +118,7 @@ export default function ProductFilter({
             />
           </div>
 
-          <div style={{ flex: "1 1 180px", minWidth: "160px" }}>
+          <div>
             <Select
               label="Product Type"
               options={[
@@ -130,7 +130,7 @@ export default function ProductFilter({
             />
           </div>
 
-          <div style={{ flex: "1 1 180px", minWidth: "160px" }}>
+          <div>
             <Select
               label="Vendor"
               options={[
@@ -142,7 +142,7 @@ export default function ProductFilter({
             />
           </div>
 
-          <div style={{ flex: "1 1 180px", minWidth: "160px" }}>
+          <div>
             <Select
               label="Tag"
               options={[
@@ -154,7 +154,7 @@ export default function ProductFilter({
             />
           </div>
 
-          <div style={{ flex: "2 1 240px", minWidth: "200px" }}>
+          <div>
             <TextField
               label="Search Title or SKU"
               value={String(search || "")}
@@ -165,7 +165,7 @@ export default function ProductFilter({
               autoComplete="off"
             />
           </div>
-        </InlineStack>
+        </div>
 
         {activeFilterCount > 0 && (
           <>
