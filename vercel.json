@@ -1,6 +1,6 @@
 {
   "framework": "remix",
-  "buildCommand": "npx prisma generate && remix vite:build",
+  "buildCommand": "npm run build",
   "installCommand": "npm install",
   "env": {
     "NODE_ENV": "production"
