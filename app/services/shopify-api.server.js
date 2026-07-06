@@ -20,7 +20,7 @@ export const PRODUCTS_WITH_INVENTORY_QUERY = `
             url(transform: { maxWidth: 60, maxHeight: 60 })
             altText
           }
-          variants(first: 100) {
+          variants(first: 50) {
             edges {
               node {
                 id
@@ -33,7 +33,7 @@ export const PRODUCTS_WITH_INVENTORY_QUERY = `
                 inventoryItem {
                   id
                   tracked
-                  inventoryLevels(first: 20) {
+                  inventoryLevels(first: 10) {
                     edges {
                       node {
                         id
@@ -82,7 +82,7 @@ export const COLLECTION_PRODUCTS_QUERY = `
               url(transform: { maxWidth: 60, maxHeight: 60 })
               altText
             }
-            variants(first: 100) {
+            variants(first: 50) {
               edges {
                 node {
                   id
@@ -95,7 +95,7 @@ export const COLLECTION_PRODUCTS_QUERY = `
                   inventoryItem {
                     id
                     tracked
-                    inventoryLevels(first: 20) {
+                    inventoryLevels(first: 10) {
                       edges {
                         node {
                           id
@@ -111,6 +111,90 @@ export const COLLECTION_PRODUCTS_QUERY = `
                       }
                     }
                   }
+                }
+              }
+            }
+          }
+        }
+        pageInfo {
+          hasNextPage
+          hasPreviousPage
+          endCursor
+          startCursor
+        }
+      }
+    }
+  }
+`;
+
+// ─── Pricing Specific Queries (No Inventory Fields to save Query Cost) ────
+
+export const PRODUCTS_FOR_PRICING_QUERY = `
+  query getProductsForPricing($first: Int!, $after: String, $query: String) {
+    products(first: $first, after: $after, query: $query) {
+      edges {
+        node {
+          id
+          title
+          handle
+          productType
+          vendor
+          status
+          featuredImage {
+            url(transform: { maxWidth: 60, maxHeight: 60 })
+            altText
+          }
+          variants(first: 50) {
+            edges {
+              node {
+                id
+                title
+                sku
+                price
+                compareAtPrice
+                displayName
+              }
+            }
+          }
+        }
+      }
+      pageInfo {
+        hasNextPage
+        hasPreviousPage
+        endCursor
+        startCursor
+      }
+    }
+  }
+`;
+
+export const COLLECTION_PRODUCTS_FOR_PRICING_QUERY = `
+  query getCollectionProductsForPricing($collectionId: ID!, $first: Int!, $after: String) {
+    collection(id: $collectionId) {
+      id
+      title
+      products(first: $first, after: $after) {
+        edges {
+          node {
+            id
+            title
+            handle
+            productType
+            vendor
+            status
+            featuredImage {
+              url(transform: { maxWidth: 60, maxHeight: 60 })
+              altText
+            }
+            variants(first: 50) {
+              edges {
+                node {
+                  id
+                  title
+                  sku
+                  price
+                  compareAtPrice
+                  displayName
                 }
               }
             }

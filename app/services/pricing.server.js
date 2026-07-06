@@ -164,7 +164,7 @@ export async function fetchAllMatchingProducts(
   while (hasNextPage) {
     const variables = {
       ...baseVariables,
-      first: 50,
+      first: 25,
       after: cursor,
     };
 

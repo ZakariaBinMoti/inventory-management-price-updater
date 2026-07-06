@@ -29,8 +29,8 @@ import {
 
 import { authenticate } from "../shopify.server";
 import {
-  PRODUCTS_WITH_INVENTORY_QUERY,
-  COLLECTION_PRODUCTS_QUERY,
+  PRODUCTS_FOR_PRICING_QUERY,
+  COLLECTION_PRODUCTS_FOR_PRICING_QUERY,
   COLLECTIONS_QUERY,
   PRODUCT_TYPES_QUERY,
   PRODUCT_VENDORS_QUERY,
@@ -106,8 +106,8 @@ export const action = async ({ request }) => {
   // Determine which query template to use
   const isCollectionFilter = filterType === "collection" && filterValue;
   const queryTemplate = isCollectionFilter
-    ? COLLECTION_PRODUCTS_QUERY
-    : PRODUCTS_WITH_INVENTORY_QUERY;
+    ? COLLECTION_PRODUCTS_FOR_PRICING_QUERY
+    : PRODUCTS_FOR_PRICING_QUERY;
 
   const baseVariables = isCollectionFilter
     ? { collectionId: filterValue }

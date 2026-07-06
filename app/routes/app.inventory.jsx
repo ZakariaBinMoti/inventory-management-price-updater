@@ -55,7 +55,7 @@ export const loader = async ({ request }) => {
   const locationId = url.searchParams.get("locationId") || "";
   const cursor = url.searchParams.get("cursor") || null;
   const direction = url.searchParams.get("direction") || "next";
-  const pageSize = 50;
+  const pageSize = 25;
 
   // Fetch locations
   const locationsResponse = await admin.graphql(LOCATIONS_QUERY);
