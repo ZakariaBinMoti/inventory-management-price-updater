@@ -2,7 +2,7 @@
 
 client_id = "5e4bafcb8878ad37f3341d13d47357d9"
 name = "Inventory Management & Price"
-application_url = "https://localhost"
+application_url = "https://inventory-management-price-updater-wheat.vercel.app"
 embedded = true
 handle = "inventory-management-price"
 
@@ -19,7 +19,11 @@ optional_scopes = [ ]
 use_legacy_install_flow = false
 
 [auth]
-redirect_urls = [ ]
+redirect_urls = [
+  "https://inventory-management-price-updater-wheat.vercel.app/auth/callback",
+  "https://inventory-management-price-updater-wheat.vercel.app/auth/shopify/callback",
+  "https://inventory-management-price-updater-wheat.vercel.app/api/auth/callback"
+]
 
 [pos]
 embedded = false
