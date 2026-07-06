@@ -4,15 +4,14 @@ import {
   useSubmit,
   useNavigation,
   useActionData,
+  useSearchParams,
 } from "@remix-run/react";
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import {
   Page,
-  Layout,
   Card,
   Button,
   TextField,
-  RadioButton,
   Banner,
   Spinner,
   Text,
@@ -20,12 +19,13 @@ import {
   BlockStack,
   Box,
   Divider,
-  Badge,
   Modal,
   Checkbox,
   Thumbnail,
   EmptyState,
+  Select,
 } from "@shopify/polaris";
+import { ImageIcon } from "@shopify/polaris-icons";
 
 import { authenticate } from "../shopify.server";
 import {
@@ -49,6 +49,32 @@ import ProductFilter from "../components/ProductFilter";
 
 export const loader = async ({ request }) => {
   const { admin } = await authenticate.admin(request);
+  const url = new URL(request.url);
+
+  const conditions = url.searchParams.get("conditions") || null;
+  let collectionId =
+    url.searchParams.get("collectionId") ||
+    (url.searchParams.get("filterType") === "collection"
+      ? url.searchParams.get("filterValue")
+      : "") ||
+    "";
+  const productType = url.searchParams.get("productType") || "";
+  const vendor = url.searchParams.get("vendor") || "";
+  const tag = url.searchParams.get("tag") || "";
+  const search = url.searchParams.get("search") || "";
+  const logic = url.searchParams.get("logic") || "AND";
+  const filterType = url.searchParams.get("filterType") || "all";
+  const filterValue = url.searchParams.get("filterValue") || "";
+
+  if (!collectionId && conditions) {
+    try {
+      const parsed = typeof conditions === "string" ? JSON.parse(conditions) : conditions;
+      if (Array.isArray(parsed)) {
+        const collCond = parsed.find((c) => c.field === "collection" && c.value);
+        if (collCond) collectionId = collCond.value;
+      }
+    } catch (e) {}
+  }
 
   // Fetch filter metadata
   const [collectionsRes, typesRes, vendorsRes, tagsRes] = await Promise.all([
@@ -79,11 +105,56 @@ export const loader = async ({ request }) => {
     .filter(Boolean)
     .map(String);
 
+  // Build query and fetch matching products for live preview table
+  const filtersObj = {
+    conditions,
+    collectionId,
+    productType,
+    vendor,
+    tag,
+    search,
+    logic,
+    filterType,
+    filterValue,
+  };
+  const query = buildProductQuery(filtersObj);
+
+  const isCollectionFilter = Boolean(collectionId);
+  const queryTemplate = isCollectionFilter
+    ? COLLECTION_PRODUCTS_FOR_PRICING_QUERY
+    : PRODUCTS_FOR_PRICING_QUERY;
+  const variables = isCollectionFilter
+    ? { collectionId, first: 50, after: null, query: query || null }
+    : { first: 50, after: null, query: query || null };
+
+  let products = [];
+  let totalVariants = 0;
+
+  try {
+    const response = await admin.graphql(queryTemplate, { variables });
+    const data = await response.json();
+    const productsData = data.data?.products || data.data?.collection?.products;
+
+    if (productsData?.edges) {
+      products = productsData.edges.map((edge) => {
+        const p = { ...edge.node };
+        p.variants = p.variants?.edges?.map((ve) => ve.node) || [];
+        totalVariants += p.variants.length;
+        return p;
+      });
+    }
+  } catch (e) {
+    console.error("Error loading pricing preview products:", e);
+  }
+
   return json({
+    products,
+    totalVariants,
     collections,
     productTypes,
     vendors,
     tags,
+    filters: filtersObj,
   });
 };
 
@@ -94,7 +165,11 @@ export const action = async ({ request }) => {
   const formData = await request.formData();
   const intent = formData.get("intent");
 
-  const collectionId = formData.get("collectionId") || (formData.get("filterType") === "collection" ? formData.get("filterValue") : "") || "";
+  const conditions = formData.get("conditions") || null;
+  const collectionId =
+    formData.get("collectionId") ||
+    (formData.get("filterType") === "collection" ? formData.get("filterValue") : "") ||
+    "";
   const productType = formData.get("productType") || "";
   const vendor = formData.get("vendor") || "";
   const tag = formData.get("tag") || "";
@@ -105,113 +180,36 @@ export const action = async ({ request }) => {
   const priceAction = formData.get("priceAction");
   const actionValue = parseFloat(formData.get("actionValue") || "0");
   const updateMainPrice = formData.get("updateMainPrice") === "true";
-  const updateCompareAtPrice =
-    formData.get("updateCompareAtPrice") === "true";
+  const updateCompareAtPrice = formData.get("updateCompareAtPrice") === "true";
 
-  // Build query
-  const query = buildProductQuery({ collectionId, productType, vendor, tag, search, logic, filterType, filterValue });
+  const query = buildProductQuery({
+    conditions,
+    collectionId,
+    productType,
+    vendor,
+    tag,
+    search,
+    logic,
+    filterType,
+    filterValue,
+  });
 
-  // Determine which query template to use
   const isCollectionFilter = Boolean(collectionId);
   const queryTemplate = isCollectionFilter
     ? COLLECTION_PRODUCTS_FOR_PRICING_QUERY
     : PRODUCTS_FOR_PRICING_QUERY;
-
   const baseVariables = isCollectionFilter
     ? { collectionId, query: query || null }
     : { query: query || null };
 
-  if (intent === "preview") {
-    // Fetch matching products for preview (limit to first page)
-    try {
-      const variables = {
-        ...baseVariables,
-        first: 20,
-        after: null,
-      };
-
-      const response = await admin.graphql(queryTemplate, { variables });
-      const data = await response.json();
-
-      const productsData =
-        data.data?.products || data.data?.collection?.products;
-
-      if (!productsData?.edges) {
-        return json({
-          intent: "preview",
-          preview: [],
-          totalCount: 0,
-        });
-      }
-
-      const products = productsData.edges.map((edge) => {
-        const product = { ...edge.node };
-        product.variants = product.variants?.edges?.map((ve) => ve.node) || [];
-        return product;
-      });
-
-      // Calculate preview prices
-      const preview = [];
-      for (const product of products) {
-        for (const variant of product.variants) {
-          const currentPrice = parseFloat(variant.price);
-          const currentCompareAt = variant.compareAtPrice
-            ? parseFloat(variant.compareAtPrice)
-            : null;
-
-          const newPrice = updateMainPrice
-            ? calculateNewPrice(currentPrice, priceAction, actionValue)
-            : currentPrice;
-
-          const newCompareAt =
-            updateCompareAtPrice && currentCompareAt !== null
-              ? calculateNewPrice(currentCompareAt, priceAction, actionValue)
-              : currentCompareAt;
-
-          preview.push({
-            productId: product.id,
-            productTitle: product.title,
-            productImage: product.featuredImage?.url || null,
-            variantId: variant.id,
-            variantTitle: variant.title,
-            sku: variant.sku || "",
-            displayName:
-              product.variants.length > 1
-                ? `${product.title} / ${variant.title}`
-                : product.title,
-            currentPrice,
-            newPrice,
-            currentCompareAt,
-            newCompareAt,
-            priceChanged: newPrice !== currentPrice,
-          });
-        }
-      }
-
-      return json({
-        intent: "preview",
-        preview,
-        hasMore: productsData.pageInfo?.hasNextPage || false,
-      });
-    } catch (error) {
-      return json({
-        intent: "preview",
-        error: error.message || "Failed to fetch products for preview.",
-        preview: [],
-      });
-    }
-  }
-
   if (intent === "apply") {
     try {
-      // Fetch ALL matching products
       const allProducts = await fetchAllMatchingProducts(
         admin,
         queryTemplate,
         baseVariables
       );
 
-      // Calculate new prices and build update items
       const updateItems = [];
       for (const product of allProducts) {
         for (const variant of product.variants) {
@@ -241,7 +239,6 @@ export const action = async ({ request }) => {
             );
           }
 
-          // Only include if something actually changes
           if (item.newPrice !== undefined || item.newCompareAtPrice !== undefined) {
             updateItems.push(item);
           }
@@ -256,7 +253,6 @@ export const action = async ({ request }) => {
         });
       }
 
-      // Apply updates
       const result = await applyPriceUpdates(admin, updateItems);
 
       return json({
@@ -284,73 +280,58 @@ export const action = async ({ request }) => {
 // ─── Component ──────────────────────────────────────────────────────
 
 export default function PriceUpdater() {
-  const { collections, productTypes, vendors, tags } = useLoaderData();
+  const {
+    products = [],
+    totalVariants = 0,
+    collections,
+    productTypes,
+    vendors,
+    tags,
+    filters: initialFilters,
+  } = useLoaderData();
+
   const actionData = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const isLoading = navigation.state !== "idle";
   const isSubmitting = navigation.state === "submitting";
 
-  // State
-  const [filters, setFilters] = useState({});
-  const [filterType, setFilterType] = useState("all");
-  const [filterValue, setFilterValue] = useState("");
+  const [filters, setFilters] = useState(initialFilters || {});
   const [priceAction, setPriceAction] = useState("increase_percent");
   const [actionValue, setActionValue] = useState("");
   const [updateMainPrice, setUpdateMainPrice] = useState(true);
   const [updateCompareAtPrice, setUpdateCompareAtPrice] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
-  const [showResultBanner, setShowResultBanner] = useState(false);
-
-  const preview =
-    actionData?.intent === "preview" ? actionData.preview : null;
-  const applyResult =
-    actionData?.intent === "apply" ? actionData : null;
+  const [showBanner, setShowBanner] = useState(true);
 
   useEffect(() => {
-    if (applyResult) {
-      setShowResultBanner(true);
+    if (actionData?.intent === "apply") {
+      setShowBanner(true);
       setShowConfirmModal(false);
+      if (actionData.success) {
+        setActionValue("");
+      }
     }
-  }, [applyResult]);
+  }, [actionData]);
 
-  // ─── Handlers ───────────────────────────────────────────────
-
-  const handlePreview = useCallback(() => {
-    if (!actionValue) return;
-
-    const formData = new FormData();
-    formData.set("intent", "preview");
-    formData.set("filterType", filterType);
-    formData.set("filterValue", filterValue);
-    if (filters.collectionId) formData.set("collectionId", filters.collectionId);
-    if (filters.productType) formData.set("productType", filters.productType);
-    if (filters.vendor) formData.set("vendor", filters.vendor);
-    if (filters.tag) formData.set("tag", filters.tag);
-    if (filters.search) formData.set("search", filters.search);
-    if (filters.logic) formData.set("logic", filters.logic);
-    formData.set("priceAction", priceAction);
-    formData.set("actionValue", actionValue);
-    formData.set("updateMainPrice", String(updateMainPrice));
-    formData.set("updateCompareAtPrice", String(updateCompareAtPrice));
-    submit(formData, { method: "post" });
-  }, [
-    filterType,
-    filterValue,
-    filters,
-    priceAction,
-    actionValue,
-    updateMainPrice,
-    updateCompareAtPrice,
-    submit,
-  ]);
+  const handleFilterApply = useCallback(() => {
+    const params = new URLSearchParams();
+    if (filters.conditions) params.set("conditions", filters.conditions);
+    if (filters.collectionId) params.set("collectionId", filters.collectionId);
+    if (filters.productType) params.set("productType", filters.productType);
+    if (filters.vendor) params.set("vendor", filters.vendor);
+    if (filters.tag) params.set("tag", filters.tag);
+    if (filters.search) params.set("search", filters.search);
+    if (filters.logic) params.set("logic", filters.logic);
+    setSearchParams(params);
+  }, [filters, setSearchParams]);
 
   const handleApply = useCallback(() => {
     const formData = new FormData();
     formData.set("intent", "apply");
-    formData.set("filterType", filterType);
-    formData.set("filterValue", filterValue);
+    if (filters.conditions) formData.set("conditions", filters.conditions);
     if (filters.collectionId) formData.set("collectionId", filters.collectionId);
     if (filters.productType) formData.set("productType", filters.productType);
     if (filters.vendor) formData.set("vendor", filters.vendor);
@@ -361,10 +342,10 @@ export default function PriceUpdater() {
     formData.set("actionValue", actionValue);
     formData.set("updateMainPrice", String(updateMainPrice));
     formData.set("updateCompareAtPrice", String(updateCompareAtPrice));
+
     submit(formData, { method: "post" });
+    setShowConfirmModal(false);
   }, [
-    filterType,
-    filterValue,
     filters,
     priceAction,
     actionValue,
@@ -373,68 +354,78 @@ export default function PriceUpdater() {
     submit,
   ]);
 
-  // ─── Price action label helper ──────────────────────────────
+  // Client-side instant live price calculator
+  const calcLivePrice = useCallback(
+    (currentPriceStr) => {
+      const price = parseFloat(currentPriceStr || "0");
+      const val = parseFloat(actionValue || "0");
+      if (isNaN(price) || isNaN(val) || !actionValue) return null;
 
-  const getPriceActionLabel = () => {
-    switch (priceAction) {
-      case "increase_percent":
-        return `Increase by ${actionValue || "..."}%`;
-      case "decrease_percent":
-        return `Decrease by ${actionValue || "..."}%`;
-      case "increase_fixed":
-        return `Increase by $${actionValue || "..."}`;
-      case "decrease_fixed":
-        return `Decrease by $${actionValue || "..."}`;
-      case "set_fixed":
-        return `Set to $${actionValue || "..."}`;
-      case "round_to":
-        return `Round to .${actionValue || "..."}`;
-      default:
-        return "";
+      switch (priceAction) {
+        case "increase_percent":
+          return (price * (1 + val / 100)).toFixed(2);
+        case "decrease_percent":
+          return Math.max(0, price * (1 - val / 100)).toFixed(2);
+        case "increase_fixed":
+          return (price + val).toFixed(2);
+        case "decrease_fixed":
+          return Math.max(0, price - val).toFixed(2);
+        case "set_fixed":
+          return Math.max(0, val).toFixed(2);
+        case "round_to": {
+          const integerPart = Math.floor(price);
+          let decimalPart = val;
+          if (val >= 1) decimalPart = val / Math.pow(10, String(val).length);
+          return (integerPart + decimalPart).toFixed(2);
+        }
+        default:
+          return price.toFixed(2);
+      }
+    },
+    [priceAction, actionValue]
+  );
+
+  // Flatten products for compact table view
+  const flatVariants = useMemo(() => {
+    const rows = [];
+    for (const p of products) {
+      for (const v of p.variants) {
+        rows.push({
+          productId: p.id,
+          productTitle: p.title,
+          productImage: p.featuredImage?.url,
+          variantId: v.id,
+          variantTitle: v.title,
+          sku: v.sku,
+          price: v.price,
+          compareAtPrice: v.compareAtPrice,
+        });
+      }
     }
-  };
-
-  const getValuePrefix = () => {
-    if (
-      priceAction === "increase_fixed" ||
-      priceAction === "decrease_fixed" ||
-      priceAction === "set_fixed"
-    )
-      return "$";
-    return "";
-  };
-
-  const getValueSuffix = () => {
-    if (
-      priceAction === "increase_percent" ||
-      priceAction === "decrease_percent"
-    )
-      return "%";
-    return "";
-  };
-
-  // ─── Render ─────────────────────────────────────────────────
+    return rows;
+  }, [products]);
 
   return (
     <Page
       fullWidth
-      title="Price Updater"
-      subtitle="Update product prices in bulk"
+      title="Bulk Price Updater"
+      subtitle="Filter products with conditions, select a price action, and see instant live price previews in an ultra-compact table"
     >
       <BlockStack gap="400">
-        {/* Result Banner */}
-        {showResultBanner && applyResult && (
+        {/* Banner */}
+        {showBanner && actionData?.intent === "apply" && (
           <Banner
-            title={applyResult.success ? "Prices Updated" : "Error"}
-            tone={applyResult.success ? "success" : "critical"}
-            onDismiss={() => setShowResultBanner(false)}
+            title={actionData.success ? "Price Update Complete" : "Update Failed"}
+            tone={actionData.success ? "success" : "critical"}
+            onDismiss={() => setShowBanner(false)}
           >
-            <p>{applyResult.message}</p>
-            {applyResult.errors?.length > 0 && (
+            <p>{actionData.message}</p>
+            {actionData.errors?.length > 0 && (
               <ul>
-                {applyResult.errors.map((err, i) => (
+                {actionData.errors.map((err, i) => (
                   <li key={i}>
-                    {err.productId}: {err.message}
+                    {err.field ? `${err.field}: ` : ""}
+                    {err.message}
                   </li>
                 ))}
               </ul>
@@ -442,322 +433,223 @@ export default function PriceUpdater() {
           </Banner>
         )}
 
-        {/* Preview Error Banner */}
-        {actionData?.intent === "preview" && actionData?.error && (
-          <Banner title="Error loading preview" tone="critical">
-            <p>{actionData.error}</p>
-          </Banner>
-        )}
+        {/* Smart Collection Conditions Builder */}
+        <ProductFilter
+          filters={filters}
+          onFilterChange={setFilters}
+          collections={collections}
+          productTypes={productTypes}
+          vendors={vendors}
+          tags={tags}
+        />
 
-        <Layout>
-          {/* Left Column: Controls */}
-          <Layout.Section>
-            <BlockStack gap="400">
-              {/* Step 1: Filter */}
-              <Card>
-                <BlockStack gap="400">
-                  <InlineStack gap="200" blockAlign="center">
-                    <div
-                      style={{
-                        ...stepBadgeStyle,
-                        background: "#2c6ecb",
-                      }}
-                    >
-                      1
-                    </div>
-                    <Text variant="headingMd" as="h2">
-                      Select Products
-                    </Text>
-                  </InlineStack>
-                  <Divider />
-                  <ProductFilter
-                    filters={filters}
-                    onFilterChange={setFilters}
-                    collections={collections}
-                    productTypes={productTypes}
-                    vendors={vendors}
-                    tags={tags}
+        {/* Compact Price Action Selection Bar */}
+        <Card>
+          <BlockStack gap="300">
+            <InlineStack align="space-between" blockAlign="center" wrap>
+              <InlineStack gap="300" blockAlign="center" wrap>
+                <div style={{ width: "240px", minWidth: "200px" }}>
+                  <Select
+                    label="Price Action Type"
+                    options={[
+                      { label: "Increase by percentage (+%)", value: "increase_percent" },
+                      { label: "Decrease by percentage (-%)", value: "decrease_percent" },
+                      { label: "Increase by fixed amount (+$)", value: "increase_fixed" },
+                      { label: "Decrease by fixed amount (-$)", value: "decrease_fixed" },
+                      { label: "Set to fixed price ($)", value: "set_fixed" },
+                      { label: "Round prices to nearest (.99, .00)", value: "round_to" },
+                    ]}
+                    value={priceAction}
+                    onChange={setPriceAction}
                   />
-                </BlockStack>
-              </Card>
+                </div>
 
-              {/* Step 2: Price Action */}
-              <Card>
-                <BlockStack gap="400">
-                  <InlineStack gap="200" blockAlign="center">
-                    <div
-                      style={{
-                        ...stepBadgeStyle,
-                        background: "#008060",
-                      }}
-                    >
-                      2
-                    </div>
-                    <Text variant="headingMd" as="h2">
-                      Price Action
-                    </Text>
-                  </InlineStack>
-                  <Divider />
-                  <BlockStack gap="200">
-                    <RadioButton
-                      label="Increase by percentage"
-                      id="increase_percent"
-                      checked={priceAction === "increase_percent"}
-                      onChange={() => setPriceAction("increase_percent")}
-                    />
-                    <RadioButton
-                      label="Decrease by percentage"
-                      id="decrease_percent"
-                      checked={priceAction === "decrease_percent"}
-                      onChange={() => setPriceAction("decrease_percent")}
-                    />
-                    <RadioButton
-                      label="Increase by fixed amount"
-                      id="increase_fixed"
-                      checked={priceAction === "increase_fixed"}
-                      onChange={() => setPriceAction("increase_fixed")}
-                    />
-                    <RadioButton
-                      label="Decrease by fixed amount"
-                      id="decrease_fixed"
-                      checked={priceAction === "decrease_fixed"}
-                      onChange={() => setPriceAction("decrease_fixed")}
-                    />
-                    <RadioButton
-                      label="Set to fixed price"
-                      id="set_fixed"
-                      checked={priceAction === "set_fixed"}
-                      onChange={() => setPriceAction("set_fixed")}
-                    />
-                    <RadioButton
-                      label="Round prices to nearest"
-                      id="round_to"
-                      checked={priceAction === "round_to"}
-                      onChange={() => setPriceAction("round_to")}
-                    />
-                  </BlockStack>
+                <div style={{ width: "160px", minWidth: "130px" }}>
                   <TextField
-                    label="Value"
+                    label={priceAction === "round_to" ? "Ending digits (e.g. 99)" : "Value"}
                     type="number"
                     value={actionValue}
                     onChange={setActionValue}
-                    prefix={getValuePrefix()}
-                    suffix={getValueSuffix()}
-                    placeholder={
-                      priceAction === "round_to"
-                        ? "e.g. 99 for .99"
-                        : "Enter value"
-                    }
-                    min="0"
+                    placeholder={priceAction === "round_to" ? "99" : "e.g. 10"}
                     autoComplete="off"
-                    helpText={
-                      priceAction === "round_to"
-                        ? "Enter the decimal ending (e.g., 99 → prices become $X.99)"
-                        : priceAction === "set_fixed"
-                          ? "All matching variants will be set to this exact price"
-                          : ""
-                    }
                   />
-                </BlockStack>
-              </Card>
+                </div>
 
-              {/* Step 3: Price Type */}
-              <Card>
-                <BlockStack gap="400">
-                  <InlineStack gap="200" blockAlign="center">
-                    <div
-                      style={{
-                        ...stepBadgeStyle,
-                        background: "#b98900",
-                      }}
-                    >
-                      3
-                    </div>
-                    <Text variant="headingMd" as="h2">
-                      Which Prices to Update
-                    </Text>
-                  </InlineStack>
-                  <Divider />
-                  <BlockStack gap="200">
-                    <Checkbox
-                      label="Main Price (Selling Price)"
-                      checked={updateMainPrice}
-                      onChange={setUpdateMainPrice}
-                    />
-                    <Checkbox
-                      label="Compare-at Price (Original/Strikethrough Price)"
-                      checked={updateCompareAtPrice}
-                      onChange={setUpdateCompareAtPrice}
-                      helpText="Only updates variants that already have a compare-at price set"
-                    />
-                  </BlockStack>
-                </BlockStack>
-              </Card>
+                <InlineStack gap="400" blockAlign="center">
+                  <Checkbox
+                    label="Main Price"
+                    checked={updateMainPrice}
+                    onChange={setUpdateMainPrice}
+                  />
+                  <Checkbox
+                    label="Compare-at Price"
+                    checked={updateCompareAtPrice}
+                    onChange={setUpdateCompareAtPrice}
+                  />
+                </InlineStack>
+              </InlineStack>
 
-              {/* Action Buttons */}
-              <div className="price-updater-actions" style={{ display: "flex", justifyContent: "flex-end", gap: "12px" }}>
-                <Button
-                  onClick={handlePreview}
-                  disabled={!actionValue || (!updateMainPrice && !updateCompareAtPrice) || isSubmitting}
-                  loading={isSubmitting && navigation.formData?.get("intent") === "preview"}
-                >
-                  Preview Changes
+              <InlineStack gap="200" blockAlign="center">
+                <Button onClick={handleFilterApply} variant="secondary">
+                  Apply Filters
                 </Button>
                 <Button
                   variant="primary"
                   tone="critical"
                   onClick={() => setShowConfirmModal(true)}
-                  disabled={!actionValue || (!updateMainPrice && !updateCompareAtPrice) || isSubmitting}
+                  disabled={
+                    !actionValue ||
+                    (!updateMainPrice && !updateCompareAtPrice) ||
+                    isSubmitting ||
+                    flatVariants.length === 0
+                  }
+                  loading={isSubmitting}
                 >
-                  Apply Changes
+                  Apply Changes to {totalVariants} Variants
                 </Button>
-              </div>
-            </BlockStack>
-          </Layout.Section>
+              </InlineStack>
+            </InlineStack>
+          </BlockStack>
+        </Card>
 
-          {/* Right Column: Preview */}
-          <Layout.Section variant="oneThird">
-            <Card>
-              <BlockStack gap="400">
-                <Text variant="headingMd" as="h2">
-                  📋 Change Summary
-                </Text>
-                <Divider />
+        {/* Live Filtered Products & Real-Time Price Preview Table */}
+        <Card padding="0">
+          <Box padding="300" background="bg-surface-secondary">
+            <InlineStack align="space-between" blockAlign="center">
+              <Text variant="bodyMd" fontWeight="bold">
+                👁️ Live Price Preview: Showing {products.length} matching products ({flatVariants.length} variants)
+              </Text>
+              {actionValue && (
+                <Badge tone="info">
+                  Live calculation active: {priceAction.replace("_", " ")} ({actionValue})
+                </Badge>
+              )}
+            </InlineStack>
+          </Box>
+          <Divider />
 
-                {/* Summary */}
-                <BlockStack gap="200">
-                  <InlineStack align="space-between" wrap>
-                    <Text tone="subdued">Filter:</Text>
-                    <InlineStack gap="100" wrap>
-                      {Object.entries(filters || {})
-                        .filter(([k, v]) => v && k !== "logic" && k !== "filterType" && k !== "filterValue")
-                        .map(([k, v]) => (
-                          <Badge key={k}>{`${k}: ${v}`}</Badge>
-                        ))}
-                      {Object.entries(filters || {}).filter(([k, v]) => v && k !== "logic" && k !== "filterType" && k !== "filterValue").length === 0 && (
-                        <Badge>All products</Badge>
-                      )}
-                    </InlineStack>
-                  </InlineStack>
-                  <InlineStack align="space-between">
-                    <Text tone="subdued">Action:</Text>
-                    <Text fontWeight="semibold">
-                      {actionValue ? getPriceActionLabel() : "Not set"}
-                    </Text>
-                  </InlineStack>
-                  <InlineStack align="space-between">
-                    <Text tone="subdued">Main Price:</Text>
-                    <Badge tone={updateMainPrice ? "success" : "new"}>
-                      {updateMainPrice ? "Yes" : "No"}
-                    </Badge>
-                  </InlineStack>
-                  <InlineStack align="space-between">
-                    <Text tone="subdued">Compare-at:</Text>
-                    <Badge tone={updateCompareAtPrice ? "success" : "new"}>
-                      {updateCompareAtPrice ? "Yes" : "No"}
-                    </Badge>
-                  </InlineStack>
-                </BlockStack>
-              </BlockStack>
-            </Card>
+          {isLoading && !isSubmitting ? (
+            <Box padding="800">
+              <InlineStack align="center">
+                <Spinner size="large" />
+                <Text as="p">Loading matching products for price update...</Text>
+              </InlineStack>
+            </Box>
+          ) : flatVariants.length === 0 ? (
+            <EmptyState
+              heading="No products match your conditions"
+              image="https://cdn.shopify.com/s/files/1/0262/4071/2726/files/emptystate-files.png"
+            >
+              <p>Try adjusting your conditions or click "Apply Filters" above.</p>
+            </EmptyState>
+          ) : (
+            <div className="spreadsheet-table-wrapper">
+              <table style={styles.table}>
+                <thead>
+                  <tr>
+                    <th className="sticky-col-num" style={{ ...styles.th, ...styles.thNum }}>#</th>
+                    <th className="sticky-col-img" style={{ ...styles.th, ...styles.thImage }}>Image</th>
+                    <th className="sticky-col-info" style={{ ...styles.th, ...styles.thProduct }}>
+                      Product & Variant
+                    </th>
+                    <th style={styles.thPrice}>Current Price</th>
+                    <th style={styles.thPrice}>Current Compare-at</th>
+                    <th style={{ ...styles.thPrice, background: "#f0f8ff" }}>
+                      New Price (Live)
+                    </th>
+                    <th style={{ ...styles.thPrice, background: "#f0f8ff" }}>
+                      New Compare-at (Live)
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {flatVariants.map((row, index) => {
+                    const liveMain = updateMainPrice ? calcLivePrice(row.price) : null;
+                    const liveCompare = updateCompareAtPrice && row.compareAtPrice
+                      ? calcLivePrice(row.compareAtPrice)
+                      : null;
 
-            {/* Preview Results */}
-            {preview && preview.length > 0 && (
-              <div style={{ marginTop: "16px" }}>
-                <Card>
-                  <BlockStack gap="300">
-                    <Text variant="headingMd" as="h2">
-                      👁️ Price Preview
-                    </Text>
-                    <Divider />
+                    const isMainChanged = liveMain !== null && liveMain !== parseFloat(row.price).toFixed(2);
+                    const isCompareChanged = liveCompare !== null && liveCompare !== parseFloat(row.compareAtPrice).toFixed(2);
 
-                    <div className="preview-table-wrapper">
-                      <table style={previewTableStyles.table}>
-                        <thead>
-                          <tr>
-                            <th style={previewTableStyles.th}>Product</th>
-                            <th style={previewTableStyles.thPrice}>Current</th>
-                            <th style={previewTableStyles.thArrow}></th>
-                            <th style={previewTableStyles.thPrice}>New</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {preview.map((item, i) => (
-                            <tr key={i} style={previewTableStyles.tr}>
-                              <td style={previewTableStyles.td}>
-                                <BlockStack gap="050">
-                                  <Text variant="bodySm" fontWeight="semibold">
-                                    {item.displayName}
-                                  </Text>
-                                  {item.sku && (
-                                    <Text variant="bodySm" tone="subdued">
-                                      SKU: {item.sku}
-                                    </Text>
-                                  )}
-                                </BlockStack>
-                              </td>
-                              <td style={previewTableStyles.tdPrice}>
-                                ${item.currentPrice.toFixed(2)}
-                              </td>
-                              <td style={previewTableStyles.tdArrow}>→</td>
-                              <td
-                                style={{
-                                  ...previewTableStyles.tdPrice,
-                                  ...(item.priceChanged
-                                    ? previewTableStyles.tdPriceChanged
-                                    : {}),
-                                }}
-                              >
-                                ${item.newPrice.toFixed(2)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {actionData?.hasMore && (
-                      <Banner tone="info">
-                        <p>
-                          Showing first {preview.length} variants. More products
-                          will be affected when you apply changes.
-                        </p>
-                      </Banner>
-                    )}
-                  </BlockStack>
-                </Card>
-              </div>
-            )}
-
-            {preview && preview.length === 0 && (
-              <div style={{ marginTop: "16px" }}>
-                <Card>
-                  <EmptyState
-                    heading="No matching products"
-                    image="https://cdn.shopify.com/s/files/1/0262/4071/2726/files/emptystate-files.png"
-                  >
-                    <p>
-                      No products match your current filter. Try adjusting your
-                      filter settings.
-                    </p>
-                  </EmptyState>
-                </Card>
-              </div>
-            )}
-          </Layout.Section>
-        </Layout>
+                    return (
+                      <tr
+                        key={`${row.productId}-${row.variantId}`}
+                        style={{
+                          ...styles.tr,
+                          ...(isMainChanged || isCompareChanged ? styles.trChanged : {}),
+                        }}
+                      >
+                        <td className="sticky-col-num" style={{ ...styles.td, ...styles.tdNum }}>
+                          {index + 1}
+                        </td>
+                        <td className="sticky-col-img" style={{ ...styles.td, ...styles.tdImage }}>
+                          <Thumbnail
+                            source={row.productImage || ImageIcon}
+                            alt={row.productTitle}
+                            size="small"
+                          />
+                        </td>
+                        <td className="sticky-col-info" style={{ ...styles.td, ...styles.tdProduct }}>
+                          <Text variant="bodySm" fontWeight="bold" truncate>
+                            {row.productTitle}
+                          </Text>
+                          <Text variant="bodySm" tone="subdued" truncate>
+                            {row.variantTitle !== "Default Title" ? row.variantTitle : "Standard"}
+                          </Text>
+                        </td>
+                        <td style={styles.tdPrice}>
+                          ${parseFloat(row.price || "0").toFixed(2)}
+                        </td>
+                        <td style={styles.tdPrice}>
+                          {row.compareAtPrice
+                            ? `$${parseFloat(row.compareAtPrice).toFixed(2)}`
+                            : "—"}
+                        </td>
+                        <td
+                          style={{
+                            ...styles.tdPrice,
+                            ...(isMainChanged ? styles.tdNewPrice : {}),
+                          }}
+                        >
+                          {liveMain !== null ? (
+                            <strong>${liveMain}</strong>
+                          ) : (
+                            <span style={{ color: "#8c9196" }}>—</span>
+                          )}
+                        </td>
+                        <td
+                          style={{
+                            ...styles.tdPrice,
+                            ...(isCompareChanged ? styles.tdNewPrice : {}),
+                          }}
+                        >
+                          {liveCompare !== null ? (
+                            <strong>${liveCompare}</strong>
+                          ) : (
+                            <span style={{ color: "#8c9196" }}>—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
       </BlockStack>
 
-      {/* Confirmation Modal */}
+      {/* Confirm Modal */}
       <Modal
         open={showConfirmModal}
         onClose={() => setShowConfirmModal(false)}
-        title="⚠️ Confirm Price Update"
+        title="Confirm Bulk Price Update"
         primaryAction={{
-          content: isSubmitting ? "Applying..." : "Yes, Apply Changes",
-          destructive: true,
-          loading: isSubmitting && navigation.formData?.get("intent") === "apply",
+          content: `Update ${totalVariants} Variants`,
           onAction: handleApply,
+          destructive: true,
+          loading: isSubmitting,
         }}
         secondaryActions={[
           {
@@ -770,33 +662,26 @@ export default function PriceUpdater() {
           <BlockStack gap="300">
             <Banner tone="warning">
               <p>
-                This action will permanently update prices. Please make sure
-                you've reviewed the changes before proceeding.
+                You are about to update prices for{" "}
+                <strong>{totalVariants} variants</strong> across{" "}
+                <strong>{products.length} products</strong> matching your conditions.
               </p>
             </Banner>
-            <BlockStack gap="200">
-              <Text as="p">
-                <strong>Action:</strong> {getPriceActionLabel()}
-              </Text>
-              <Text as="p">
-                <strong>Filter:</strong>{" "}
-                {filterType === "all"
-                  ? "All products"
-                  : `${filterType}: ${filterValue}`}
-              </Text>
-              <Text as="p">
-                <strong>Updating:</strong>{" "}
-                {[
-                  updateMainPrice && "Main Price",
-                  updateCompareAtPrice && "Compare-at Price",
-                ]
-                  .filter(Boolean)
-                  .join(", ")}
-              </Text>
-            </BlockStack>
-            <Text as="p" tone="critical" fontWeight="semibold">
-              This cannot be automatically undone. Consider previewing changes
-              first and noting current prices.
+            <Text as="p">
+              <strong>Action:</strong> {priceAction.replace("_", " ")} by{" "}
+              <strong>{actionValue}</strong>
+            </Text>
+            <Text as="p">
+              <strong>Updating:</strong>{" "}
+              {[
+                updateMainPrice ? "Main Price" : null,
+                updateCompareAtPrice ? "Compare-at Price" : null,
+              ]
+                .filter(Boolean)
+                .join(" and ")}
+            </Text>
+            <Text as="p" tone="subdued">
+              This action modifies prices directly in Shopify and cannot be automatically undone.
             </Text>
           </BlockStack>
         </Modal.Section>
@@ -807,69 +692,65 @@ export default function PriceUpdater() {
 
 // ─── Styles ─────────────────────────────────────────────────────────
 
-const stepBadgeStyle = {
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  width: "24px",
-  height: "24px",
-  borderRadius: "50%",
-  color: "#ffffff",
-  fontSize: "12px",
-  fontWeight: "700",
-};
-
-const previewTableStyles = {
+const styles = {
   table: {
     width: "100%",
     borderCollapse: "collapse",
     fontSize: "12px",
+    fontFamily:
+      '-apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, "Helvetica Neue", sans-serif',
   },
   th: {
-    padding: "6px 8px",
+    position: "sticky",
+    top: 0,
+    background: "#f6f6f7",
+    borderBottom: "2px solid #e1e3e5",
+    padding: "8px 10px",
     textAlign: "left",
-    borderBottom: "1px solid #e1e3e5",
-    color: "#6d7175",
-    fontSize: "11px",
     fontWeight: "600",
-    textTransform: "uppercase",
-  },
-  thPrice: {
-    padding: "6px 8px",
-    textAlign: "right",
-    borderBottom: "1px solid #e1e3e5",
-    color: "#6d7175",
+    color: "#4a4f54",
     fontSize: "11px",
-    fontWeight: "600",
     textTransform: "uppercase",
+    letterSpacing: "0.5px",
     whiteSpace: "nowrap",
+    zIndex: 1,
   },
-  thArrow: {
-    padding: "6px 4px",
-    textAlign: "center",
-    borderBottom: "1px solid #e1e3e5",
-    width: "20px",
+  thNum: { width: "35px", textAlign: "center" },
+  thImage: { width: "45px", textAlign: "center" },
+  thProduct: { minWidth: "180px", maxWidth: "260px" },
+  thPrice: {
+    minWidth: "120px",
+    padding: "8px 10px",
+    textAlign: "right",
+    background: "#f8f9fb",
+    borderLeft: "1px solid #e1e3e5",
   },
   tr: {
-    borderBottom: "1px solid #f0f0f0",
+    borderBottom: "1px solid #e1e3e5",
+    transition: "background-color 0.15s ease",
+  },
+  trChanged: {
+    backgroundColor: "#f4f8ff",
+    borderLeft: "3px solid #2c6ecb",
   },
   td: {
-    padding: "8px 8px",
+    padding: "4px 8px",
     verticalAlign: "middle",
   },
+  tdNum: { textAlign: "center", color: "#8c9196", verticalAlign: "middle" },
+  tdImage: { padding: "2px 4px", verticalAlign: "middle", textAlign: "center" },
+  tdProduct: { minWidth: "180px", maxWidth: "260px", verticalAlign: "middle" },
   tdPrice: {
-    padding: "8px 8px",
+    minWidth: "120px",
+    padding: "4px 10px",
     textAlign: "right",
+    verticalAlign: "middle",
+    borderLeft: "1px solid #e1e3e5",
     fontVariantNumeric: "tabular-nums",
-    whiteSpace: "nowrap",
   },
-  tdArrow: {
-    padding: "8px 4px",
-    textAlign: "center",
-    color: "#8c9196",
-  },
-  tdPriceChanged: {
-    color: "#2c6ecb",
-    fontWeight: "600",
+  tdNewPrice: {
+    backgroundColor: "#e3f1ff",
+    color: "#004085",
+    fontWeight: "bold",
   },
 };

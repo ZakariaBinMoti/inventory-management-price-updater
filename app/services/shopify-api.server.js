@@ -290,7 +290,96 @@ export const PRODUCT_TAGS_QUERY = `
 export function buildProductQuery(filters) {
   if (!filters) return "";
 
-  // Support legacy single filter fallback if no multi-condition fields are present
+  let conditionsArray = filters.conditions;
+  if (typeof conditionsArray === "string") {
+    try {
+      conditionsArray = JSON.parse(conditionsArray);
+    } catch (e) {
+      conditionsArray = null;
+    }
+  }
+
+  // 1. Advanced Smart Collection conditions builder
+  if (Array.isArray(conditionsArray) && conditionsArray.length > 0) {
+    const condStrings = [];
+    for (const cond of conditionsArray) {
+      if (!cond || !cond.value || cond.field === "collection") continue;
+      const val = String(cond.value).trim();
+      if (!val) continue;
+
+      const needsQuotes =
+        val.includes(" ") &&
+        !val.startsWith("*") &&
+        !val.startsWith(">") &&
+        !val.startsWith("<") &&
+        !val.startsWith('"');
+      const formattedVal = needsQuotes ? `"${val}"` : val;
+
+      switch (cond.field) {
+        case "tag":
+          if (cond.operator === "not_equals") condStrings.push(`-tag:${formattedVal}`);
+          else if (cond.operator === "contains") condStrings.push(`tag:*${val}*`);
+          else condStrings.push(`tag:${formattedVal}`);
+          break;
+        case "type":
+          if (cond.operator === "not_equals") condStrings.push(`-product_type:${formattedVal}`);
+          else if (cond.operator === "contains") condStrings.push(`product_type:*${val}*`);
+          else condStrings.push(`product_type:${formattedVal}`);
+          break;
+        case "vendor":
+          if (cond.operator === "not_equals") condStrings.push(`-vendor:${formattedVal}`);
+          else if (cond.operator === "contains") condStrings.push(`vendor:*${val}*`);
+          else condStrings.push(`vendor:${formattedVal}`);
+          break;
+        case "title":
+          if (cond.operator === "equals") condStrings.push(`title:${formattedVal}`);
+          else if (cond.operator === "starts_with") condStrings.push(`title:${val}*`);
+          else condStrings.push(`(title:*${val}* OR sku:*${val}*)`);
+          break;
+        case "inventory_total":
+          if (cond.operator === "greater_than") condStrings.push(`inventory_total:>${val}`);
+          else if (cond.operator === "less_than") condStrings.push(`inventory_total:<${val}`);
+          else condStrings.push(`inventory_total:${val}`);
+          break;
+        case "price":
+          if (cond.operator === "greater_than") condStrings.push(`variants.price:>${val}`);
+          else if (cond.operator === "less_than") condStrings.push(`variants.price:<${val}`);
+          else condStrings.push(`variants.price:${val}`);
+          break;
+        default:
+          break;
+      }
+    }
+
+    if (condStrings.length > 0) {
+      const joiner = filters.logic === "OR" ? " OR " : " AND ";
+      return condStrings.join(joiner);
+    }
+    return "";
+  }
+
+  // 2. Multi-condition simple filters fallback
+  const conditions = [];
+  if (filters.tag) {
+    const tags = filters.tag.split(",").map((t) => t.trim()).filter(Boolean);
+    tags.forEach((t) => conditions.push(`tag:${t}`));
+  }
+  if (filters.productType) {
+    conditions.push(`product_type:${filters.productType}`);
+  }
+  if (filters.vendor) {
+    conditions.push(`vendor:${filters.vendor}`);
+  }
+  if (filters.search) {
+    conditions.push(`(title:*${filters.search}* OR sku:*${filters.search}*)`);
+  }
+
+  if (conditions.length > 0) {
+    const joiner = filters.logic === "OR" ? " OR " : " AND ";
+    return conditions.join(joiner);
+  }
+
+  // 3. Support legacy single filter fallback
   if (
     !filters.tag &&
     !filters.productType &&
@@ -316,25 +405,7 @@ export function buildProductQuery(filters) {
     }
   }
 
-  const conditions = [];
-
-  if (filters.tag) {
-    const tags = filters.tag.split(",").map((t) => t.trim()).filter(Boolean);
-    tags.forEach((t) => conditions.push(`tag:${t}`));
-  }
-  if (filters.productType) {
-    conditions.push(`product_type:${filters.productType}`);
-  }
-  if (filters.vendor) {
-    conditions.push(`vendor:${filters.vendor}`);
-  }
-  if (filters.search) {
-    conditions.push(`(title:*${filters.search}* OR sku:*${filters.search}*)`);
-  }
-
-  if (conditions.length === 0) return "";
-  const joiner = filters.logic === "OR" ? " OR " : " AND ";
-  return conditions.join(joiner);
+  return "";
 }
 
 /**

@@ -3,26 +3,23 @@ import {
   useLoaderData,
   useSubmit,
   useNavigation,
-  useActionData,
   useSearchParams,
+  useActionData,
 } from "@remix-run/react";
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect } from "react";
 import {
   Page,
   Card,
-  Button,
-  Select,
-  Badge,
-  Banner,
-  Spinner,
   Text,
+  Button,
   InlineStack,
   BlockStack,
   Box,
-  Divider,
-  Tooltip,
-  Thumbnail,
+  Spinner,
+  Banner,
   Modal,
+  Select,
+  Thumbnail,
   EmptyState,
 } from "@shopify/polaris";
 import { ImageIcon } from "@shopify/polaris-icons";
@@ -36,8 +33,8 @@ import {
   PRODUCT_VENDORS_QUERY,
   PRODUCT_TAGS_QUERY,
   buildProductQuery,
-  groupProductsForSpreadsheet,
   normalizeEdges,
+  groupProductsForSpreadsheet,
 } from "../services/shopify-api.server";
 import { setInventoryQuantities } from "../services/inventory.server";
 import ProductFilter from "../components/ProductFilter";
@@ -49,7 +46,8 @@ export const loader = async ({ request }) => {
   const url = new URL(request.url);
 
   // Parse multi-condition filter params & legacy fallback
-  const collectionId =
+  const conditions = url.searchParams.get("conditions") || null;
+  let collectionId =
     url.searchParams.get("collectionId") ||
     (url.searchParams.get("filterType") === "collection"
       ? url.searchParams.get("filterValue")
@@ -62,6 +60,17 @@ export const loader = async ({ request }) => {
   const logic = url.searchParams.get("logic") || "AND";
   const filterType = url.searchParams.get("filterType") || "all";
   const filterValue = url.searchParams.get("filterValue") || "";
+
+  // If collection condition is set in Smart Collection builder, use it
+  if (!collectionId && conditions) {
+    try {
+      const parsed = typeof conditions === "string" ? JSON.parse(conditions) : conditions;
+      if (Array.isArray(parsed)) {
+        const collCond = parsed.find((c) => c.field === "collection" && c.value);
+        if (collCond) collectionId = collCond.value;
+      }
+    } catch (e) {}
+  }
 
   const locationId = url.searchParams.get("locationId") || "";
   const cursor = url.searchParams.get("cursor") || null;
@@ -107,6 +116,7 @@ export const loader = async ({ request }) => {
 
   // Build query string from active filters
   const filtersObj = {
+    conditions,
     collectionId,
     productType,
     vendor,
@@ -133,9 +143,9 @@ export const loader = async ({ request }) => {
       variables,
     });
     const data = await response.json();
-    const collectionProducts = data.data?.collection?.products;
 
-    if (collectionProducts) {
+    if (data.data?.collection?.products) {
+      const collectionProducts = data.data.collection.products;
       products = collectionProducts.edges.map((edge) => {
         const product = { ...edge.node };
         product.variants = product.variants?.edges?.map((ve) => {
@@ -218,11 +228,10 @@ export const action = async ({ request }) => {
         ? `Successfully updated ${result.totalUpdated} inventory items.`
         : `Updated with ${result.errors.length} error(s).`,
       errors: result.errors,
-      totalUpdated: result.totalUpdated,
     });
   }
 
-  return json({ success: false, message: "Unknown action." });
+  return json({ success: false, message: "Unknown action intent." });
 };
 
 // ─── Component ──────────────────────────────────────────────────────
@@ -240,72 +249,69 @@ export default function InventoryManagement() {
     filters: initialFilters,
   } = useLoaderData();
 
-  const actionData = useActionData();
   const submit = useSubmit();
   const navigation = useNavigation();
+  const actionData = useActionData();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const isLoading = navigation.state !== "idle";
+  const [filters, setFilters] = useState(initialFilters);
+  const [changes, setChanges] = useState({});
+  const [showDiscardModal, setShowDiscardModal] = useState(false);
+  const [showBanner, setShowBanner] = useState(true);
+
+  const isLoading = navigation.state === "loading";
   const isSaving =
     navigation.state === "submitting" &&
     navigation.formData?.get("intent") === "save";
 
-  // State
-  const [filters, setFilters] = useState(initialFilters || {});
-  const [changes, setChanges] = useState({}); // { "inventoryItemId:locationId": newQty }
-  const [showBanner, setShowBanner] = useState(false);
-  const [showDiscardModal, setShowDiscardModal] = useState(false);
-
-  const inputRefs = useRef({});
-  const changedCount = Object.keys(changes).length;
-
-  // Calculate max variants across loaded products for table columns
-  const maxVariants = Math.max(
-    1,
-    ...rows.map((p) => (p.variants || []).length)
-  );
-  const variantHeaders = Array.from(
-    { length: maxVariants },
-    (_, i) => `Variant ${i + 1}`
-  );
-
   useEffect(() => {
-    if (actionData) {
+    if (actionData?.success) {
+      setChanges({});
       setShowBanner(true);
-      if (actionData.success) {
-        setChanges({});
-      }
     }
   }, [actionData]);
 
+  // Determine maximum variant count among displayed products to build table headers
+  const maxVariants = useMemo(() => {
+    if (!rows || rows.length === 0) return 1;
+    return Math.max(...rows.map((r) => r.variants.length), 1);
+  }, [rows]);
+
+  const variantHeaders = useMemo(() => {
+    return Array.from({ length: maxVariants }, (_, i) => `Variant ${i + 1}`);
+  }, [maxVariants]);
+
   const handleQuantityChange = useCallback(
-    (inventoryItemId, locationId, originalQty, newValue) => {
+    (inventoryItemId, locationId, currentQuantity, newQuantityStr) => {
+      const newQuantity = parseInt(newQuantityStr, 10);
+      if (isNaN(newQuantity) || newQuantity < 0) return;
+
       const key = `${inventoryItemId}:${locationId}`;
-      const newQty = newValue === "" ? 0 : parseInt(newValue, 10);
 
-      if (isNaN(newQty)) return;
-
-      if (newQty === originalQty) {
-        setChanges((prev) => {
+      setChanges((prev) => {
+        if (newQuantity === currentQuantity) {
           const next = { ...prev };
           delete next[key];
           return next;
-        });
-      } else {
-        setChanges((prev) => ({
+        }
+        return {
           ...prev,
           [key]: {
             inventoryItemId,
             locationId,
-            quantity: newQty,
+            quantity: newQuantity,
+            originalQuantity: currentQuantity,
           },
-        }));
-      }
+        };
+      });
     },
     []
   );
 
+  const changedCount = Object.keys(changes).length;
+
   const handleSave = useCallback(() => {
+    if (changedCount === 0) return;
     const changesArray = Object.values(changes);
     const formData = new FormData();
     formData.set("intent", "save");
@@ -320,6 +326,7 @@ export default function InventoryManagement() {
 
   const handleFilterApply = useCallback(() => {
     const params = new URLSearchParams();
+    if (filters.conditions) params.set("conditions", filters.conditions);
     if (filters.collectionId) params.set("collectionId", filters.collectionId);
     if (filters.productType) params.set("productType", filters.productType);
     if (filters.vendor) params.set("vendor", filters.vendor);
@@ -356,17 +363,44 @@ export default function InventoryManagement() {
     [searchParams, setSearchParams, pageInfo]
   );
 
-  const getStatusBadge = (quantity) => {
-    if (quantity <= 0) return <Badge tone="critical">Out of stock</Badge>;
-    if (quantity <= 5) return <Badge tone="warning">Low stock</Badge>;
-    return <Badge tone="success">In stock</Badge>;
+  const getInputColorStyle = (qty, isChanged) => {
+    if (isChanged) {
+      return {
+        backgroundColor: "#e3f1ff",
+        borderColor: "#2c6ecb",
+        color: "#004085",
+        fontWeight: "bold",
+      };
+    }
+    if (qty <= 0) {
+      return {
+        backgroundColor: "#fff0f0",
+        borderColor: "#ffa8a8",
+        color: "#d72c0d",
+        fontWeight: "bold",
+      }; // Red = no stock
+    }
+    if (qty <= 5) {
+      return {
+        backgroundColor: "#fff8db",
+        borderColor: "#ffc453",
+        color: "#8a6116",
+        fontWeight: "bold",
+      }; // Yellow/Orange = low stock
+    }
+    return {
+      backgroundColor: "#f1f8f5",
+      borderColor: "#aee9d1",
+      color: "#007f5f",
+      fontWeight: "bold",
+    }; // Green = good stock
   };
 
   return (
     <Page
       fullWidth
       title="Inventory Management"
-      subtitle="Compact Spreadsheet View: Update product & variant quantities horizontally in bulk"
+      subtitle="Ultra-compact spreadsheet view: update variant quantities horizontally in bulk"
       primaryAction={{
         content: isSaving ? "Saving..." : `Save Changes (${changedCount})`,
         disabled: changedCount === 0 || isSaving,
@@ -413,7 +447,7 @@ export default function InventoryManagement() {
           </Banner>
         )}
 
-        {/* Multi-Condition Filters */}
+        {/* Smart Collection Conditions Builder */}
         <ProductFilter
           filters={filters}
           onFilterChange={setFilters}
@@ -451,13 +485,13 @@ export default function InventoryManagement() {
           </InlineStack>
         </Card>
 
-        {/* Compact Spreadsheet View */}
+        {/* Ultra-Compact Spreadsheet View */}
         <Card padding="0">
           {isLoading && !isSaving ? (
             <Box padding="800">
               <InlineStack align="center">
                 <Spinner size="large" />
-                <Text as="p">Loading compact inventory spreadsheet...</Text>
+                <Text as="p">Loading ultra-compact inventory spreadsheet...</Text>
               </InlineStack>
             </Box>
           ) : rows.length === 0 ? (
@@ -466,7 +500,7 @@ export default function InventoryManagement() {
               image="https://cdn.shopify.com/s/files/1/0262/4071/2726/files/emptystate-files.png"
             >
               <p>
-                Try adjusting your filters or check that your products have
+                Try adjusting your conditions or check that your products have
                 inventory tracking enabled.
               </p>
             </EmptyState>
@@ -486,7 +520,7 @@ export default function InventoryManagement() {
                         style={{
                           ...styles.th,
                           ...styles.thVariant,
-                          borderLeft: "2px solid #e1e3e5",
+                          borderLeft: "1px solid #e1e3e5",
                         }}
                       >
                         {header}
@@ -496,7 +530,7 @@ export default function InventoryManagement() {
                       style={{
                         ...styles.th,
                         ...styles.thTotal,
-                        borderLeft: "2px solid #e1e3e5",
+                        borderLeft: "1px solid #e1e3e5",
                       }}
                     >
                       Total Qty
@@ -505,13 +539,11 @@ export default function InventoryManagement() {
                 </thead>
                 <tbody>
                   {rows.map((row, index) => {
-                    // Check if any variant in this row is modified
                     const rowModified = row.variants.some((v) => {
                       const k = `${v.inventoryItemId}:${v.locationId}`;
                       return k in changes;
                     });
 
-                    // Calculate live total for row
                     const liveTotal = row.variants.reduce((sum, v) => {
                       const k = `${v.inventoryItemId}:${v.locationId}`;
                       const q = k in changes ? changes[k].quantity : v.currentQuantity;
@@ -549,22 +581,12 @@ export default function InventoryManagement() {
                         </td>
 
                         <td className="sticky-col-info" style={{ ...styles.td, ...styles.tdProduct }}>
-                          <BlockStack gap="050">
-                            <Text variant="bodyMd" fontWeight="bold">
-                              {row.productTitle}
-                            </Text>
-                            <InlineStack gap="100">
-                              {row.vendor && (
-                                <Badge tone="info">{row.vendor}</Badge>
-                              )}
-                              {row.productType && (
-                                <Badge>{row.productType}</Badge>
-                              )}
-                            </InlineStack>
-                          </BlockStack>
+                          <Text variant="bodySm" fontWeight="bold" truncate>
+                            {row.productTitle}
+                          </Text>
                         </td>
 
-                        {/* Horizontal Variant Columns */}
+                        {/* Horizontal Variant Columns (Ultra-Compact Side-by-Side) */}
                         {Array.from({ length: maxVariants }).map((_, vIdx) => {
                           const varItem = row.variants[vIdx];
                           if (!varItem) {
@@ -574,7 +596,7 @@ export default function InventoryManagement() {
                                 style={{
                                   ...styles.td,
                                   ...styles.tdVariantEmpty,
-                                  borderLeft: "2px solid #f0f0f0",
+                                  borderLeft: "1px solid #f0f0f0",
                                 }}
                               >
                                 <Text tone="subdued">—</Text>
@@ -594,64 +616,60 @@ export default function InventoryManagement() {
                               style={{
                                 ...styles.td,
                                 ...styles.tdVariantCell,
-                                borderLeft: "2px solid #e1e3e5",
-                                backgroundColor: isChanged
-                                  ? "#fff8db"
-                                  : "transparent",
+                                borderLeft: "1px solid #e1e3e5",
                               }}
                             >
-                              <BlockStack gap="100">
-                                <InlineStack
-                                  align="space-between"
-                                  blockAlign="center"
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "space-between",
+                                  gap: "8px",
+                                  width: "100%",
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    fontSize: "12px",
+                                    fontWeight: "600",
+                                    color: "#333",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                    maxWidth: "110px",
+                                  }}
+                                  title={varItem.variantTitle}
                                 >
-                                  <Text
-                                    variant="bodySm"
-                                    fontWeight="bold"
-                                    truncate
-                                  >
-                                    {varItem.variantTitle !== "Default Title"
-                                      ? varItem.variantTitle
-                                      : "Standard"}
-                                  </Text>
-                                  {getStatusBadge(displayQty)}
-                                </InlineStack>
+                                  {varItem.variantTitle !== "Default Title"
+                                    ? varItem.variantTitle
+                                    : "Standard"}
+                                </span>
 
-                                {varItem.sku && (
-                                  <Text variant="bodySm" tone="subdued">
-                                    SKU: {varItem.sku}
-                                  </Text>
+                                {varItem.tracked ? (
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    defaultValue={varItem.currentQuantity}
+                                    onChange={(e) =>
+                                      handleQuantityChange(
+                                        varItem.inventoryItemId,
+                                        varItem.locationId,
+                                        varItem.currentQuantity,
+                                        e.target.value
+                                      )
+                                    }
+                                    onFocus={(e) => e.target.select()}
+                                    style={{
+                                      ...styles.input,
+                                      ...getInputColorStyle(displayQty, isChanged),
+                                    }}
+                                  />
+                                ) : (
+                                  <span style={{ fontSize: "11px", color: "#8c9196" }}>
+                                    Untracked
+                                  </span>
                                 )}
-
-                                <div style={{ marginTop: "4px" }}>
-                                  {varItem.tracked ? (
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      defaultValue={varItem.currentQuantity}
-                                      onChange={(e) =>
-                                        handleQuantityChange(
-                                          varItem.inventoryItemId,
-                                          varItem.locationId,
-                                          varItem.currentQuantity,
-                                          e.target.value
-                                        )
-                                      }
-                                      onFocus={(e) => e.target.select()}
-                                      style={{
-                                        ...styles.input,
-                                        ...(isChanged
-                                          ? styles.inputChanged
-                                          : {}),
-                                      }}
-                                    />
-                                  ) : (
-                                    <Text variant="bodySm" tone="subdued">
-                                      Not tracked
-                                    </Text>
-                                  )}
-                                </div>
-                              </BlockStack>
+                              </div>
                             </td>
                           );
                         })}
@@ -661,9 +679,9 @@ export default function InventoryManagement() {
                           style={{
                             ...styles.td,
                             ...styles.tdTotal,
-                            borderLeft: "2px solid #e1e3e5",
+                            borderLeft: "1px solid #e1e3e5",
                             fontWeight: "bold",
-                            fontSize: "14px",
+                            fontSize: "13px",
                           }}
                         >
                           {liveTotal}
@@ -738,7 +756,7 @@ const styles = {
   table: {
     width: "100%",
     borderCollapse: "collapse",
-    fontSize: "13px",
+    fontSize: "12px",
     fontFamily:
       '-apple-system, BlinkMacSystemFont, "San Francisco", "Segoe UI", Roboto, "Helvetica Neue", sans-serif',
   },
@@ -747,57 +765,52 @@ const styles = {
     top: 0,
     background: "#f6f6f7",
     borderBottom: "2px solid #e1e3e5",
-    padding: "12px 14px",
+    padding: "8px 10px",
     textAlign: "left",
     fontWeight: "600",
     color: "#4a4f54",
-    fontSize: "12px",
+    fontSize: "11px",
     textTransform: "uppercase",
     letterSpacing: "0.5px",
     whiteSpace: "nowrap",
     zIndex: 1,
   },
-  thNum: { width: "45px", textAlign: "center" },
-  thImage: { width: "60px", textAlign: "center" },
-  thProduct: { minWidth: "240px", maxWidth: "320px" },
-  thVariant: { minWidth: "180px", background: "#f8f9fb" },
-  thTotal: { width: "100px", textAlign: "center", background: "#f0f2f5" },
+  thNum: { width: "35px", textAlign: "center" },
+  thImage: { width: "45px", textAlign: "center" },
+  thProduct: { minWidth: "180px", maxWidth: "240px" },
+  thVariant: { minWidth: "170px", background: "#f8f9fb" },
+  thTotal: { width: "80px", textAlign: "center", background: "#f0f2f5" },
   tr: {
     borderBottom: "1px solid #e1e3e5",
     transition: "background-color 0.15s ease",
   },
   trChanged: {
     backgroundColor: "#f4f8ff",
-    borderLeft: "4px solid #2c6ecb",
+    borderLeft: "3px solid #2c6ecb",
   },
   td: {
-    padding: "12px 14px",
-    verticalAlign: "top",
+    padding: "4px 8px",
+    verticalAlign: "middle",
   },
   tdNum: { textAlign: "center", color: "#8c9196", verticalAlign: "middle" },
-  tdImage: { padding: "8px 10px", verticalAlign: "middle" },
-  tdProduct: { minWidth: "240px", maxWidth: "320px", verticalAlign: "middle" },
-  tdVariantCell: { minWidth: "180px", padding: "10px 12px" },
-  tdVariantEmpty: { minWidth: "180px", textAlign: "center", verticalAlign: "middle", background: "#fafbfc" },
+  tdImage: { padding: "2px 4px", verticalAlign: "middle", textAlign: "center" },
+  tdProduct: { minWidth: "180px", maxWidth: "240px", verticalAlign: "middle" },
+  tdVariantCell: { minWidth: "170px", padding: "4px 8px", verticalAlign: "middle" },
+  tdVariantEmpty: { minWidth: "170px", textAlign: "center", verticalAlign: "middle", background: "#fafbfc" },
   tdTotal: { textAlign: "center", verticalAlign: "middle", fontVariantNumeric: "tabular-nums" },
   input: {
-    width: "100%",
-    padding: "6px 8px",
+    width: "65px",
+    padding: "4px 6px",
+    height: "26px",
     border: "1px solid #c9cccf",
-    borderRadius: "6px",
+    borderRadius: "4px",
     textAlign: "right",
-    fontSize: "14px",
+    fontSize: "13px",
     fontFamily: "inherit",
     background: "#ffffff",
     transition: "all 0.15s ease",
     outline: "none",
     fontVariantNumeric: "tabular-nums",
     boxSizing: "border-box",
-  },
-  inputChanged: {
-    backgroundColor: "#e3f1ff",
-    borderColor: "#2c6ecb",
-    fontWeight: "bold",
-    boxShadow: "0 0 0 1px #2c6ecb",
   },
 };

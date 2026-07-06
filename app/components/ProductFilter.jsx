@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, useEffect } from "react";
 import {
   InlineStack,
   Select,
@@ -12,11 +12,11 @@ import {
   Box,
   Divider,
 } from "@shopify/polaris";
+import { DeleteIcon, PlusIcon } from "@shopify/polaris-icons";
 
 /**
- * Multi-Condition Product Filter Component
- * Supports simultaneous filtering by Collection, Product Type, Vendor, Tags, and Search
- * with AND / OR logic.
+ * Advanced Smart Collection Condition Builder
+ * Replicates Shopify's Smart Collection rule builder (AND / OR logic across dynamic condition rows).
  */
 export default function ProductFilter({
   filters = {},
@@ -26,185 +26,328 @@ export default function ProductFilter({
   vendors = [],
   tags = [],
 }) {
-  const {
-    collectionId = "",
-    productType = "",
-    vendor = "",
-    tag = "",
-    search = "",
-    logic = "AND",
-  } = filters;
+  const [logic, setLogic] = useState(filters.logic || "AND");
+  const [conditions, setConditions] = useState(() => getInitialConditions(filters));
 
-  const handleFieldChange = useCallback(
-    (field, value) => {
+  useEffect(() => {
+    // If external filters change significantly, sync logic
+    if (filters.logic && filters.logic !== logic) {
+      setLogic(filters.logic);
+    }
+  }, [filters.logic]);
+
+  function getInitialConditions(f) {
+    if (f && f.conditions) {
+      let conds = f.conditions;
+      if (typeof conds === "string") {
+        try {
+          conds = JSON.parse(conds);
+        } catch (e) {}
+      }
+      if (Array.isArray(conds) && conds.length > 0) return conds;
+    }
+    // Convert legacy fields if any exist
+    const conds = [];
+    if (f?.collectionId)
+      conds.push({ id: "coll", field: "collection", operator: "equals", value: String(f.collectionId) });
+    if (f?.tag)
+      conds.push({ id: "tag", field: "tag", operator: "equals", value: String(f.tag) });
+    if (f?.productType)
+      conds.push({ id: "type", field: "type", operator: "equals", value: String(f.productType) });
+    if (f?.vendor)
+      conds.push({ id: "vendor", field: "vendor", operator: "equals", value: String(f.vendor) });
+    if (f?.search)
+      conds.push({ id: "search", field: "title", operator: "contains", value: String(f.search) });
+
+    if (conds.length > 0) return conds;
+    return [{ id: Date.now().toString(), field: "tag", operator: "equals", value: "" }];
+  }
+
+  const notifyChange = useCallback(
+    (newConditions, newLogic) => {
+      const collCond = newConditions.find((c) => c.field === "collection" && c.value);
+      const collectionId = collCond ? collCond.value : "";
+
       onFilterChange({
-        ...filters,
-        [field]: value,
+        conditions: JSON.stringify(newConditions),
+        logic: newLogic,
+        collectionId: collectionId,
       });
     },
-    [filters, onFilterChange]
+    [onFilterChange]
   );
 
-  const handleClearAll = useCallback(() => {
-    onFilterChange({
-      collectionId: "",
-      productType: "",
-      vendor: "",
-      tag: "",
-      search: "",
-      logic: "AND",
-    });
-  }, [onFilterChange]);
+  const handleLogicChange = (newLogic) => {
+    setLogic(newLogic);
+    notifyChange(conditions, newLogic);
+  };
 
-  const activeFilterCount = [
-    collectionId,
-    productType,
-    vendor,
-    tag,
-    search,
-  ].filter(Boolean).length;
+  const addRow = () => {
+    const newRow = { id: Date.now().toString(), field: "tag", operator: "equals", value: "" };
+    const updated = [...conditions, newRow];
+    setConditions(updated);
+    notifyChange(updated, logic);
+  };
+
+  const removeRow = (id) => {
+    const updated = conditions.filter((c) => c.id !== id);
+    // Always keep at least one empty condition row for good UI
+    const finalConds =
+      updated.length === 0
+        ? [{ id: Date.now().toString(), field: "tag", operator: "equals", value: "" }]
+        : updated;
+    setConditions(finalConds);
+    notifyChange(finalConds, logic);
+  };
+
+  const updateRow = (id, key, val) => {
+    const updated = conditions.map((c) => {
+      if (c.id !== id) return c;
+      const next = { ...c, [key]: val };
+      // Reset operator & value if field changes
+      if (key === "field") {
+        next.value = "";
+        if (val === "title") next.operator = "contains";
+        else if (val === "inventory_total" || val === "price") next.operator = "greater_than";
+        else next.operator = "equals";
+      }
+      return next;
+    });
+    setConditions(updated);
+    notifyChange(updated, logic);
+  };
+
+  const handleClearAll = () => {
+    const defaultConds = [{ id: Date.now().toString(), field: "tag", operator: "equals", value: "" }];
+    setConditions(defaultConds);
+    setLogic("AND");
+    notifyChange(defaultConds, "AND");
+  };
+
+  const getOperatorsForField = (field) => {
+    switch (field) {
+      case "title":
+        return [
+          { label: "contains", value: "contains" },
+          { label: "is equal to", value: "equals" },
+          { label: "starts with", value: "starts_with" },
+        ];
+      case "inventory_total":
+      case "price":
+        return [
+          { label: "is greater than", value: "greater_than" },
+          { label: "is less than", value: "less_than" },
+          { label: "is equal to", value: "equals" },
+        ];
+      case "collection":
+        return [{ label: "is equal to", value: "equals" }];
+      default:
+        // tag, type, vendor
+        return [
+          { label: "is equal to", value: "equals" },
+          { label: "is not equal to", value: "not_equals" },
+          { label: "contains", value: "contains" },
+        ];
+    }
+  };
+
+  const renderValueInput = (cond) => {
+    switch (cond.field) {
+      case "collection":
+        return (
+          <Select
+            label="Value"
+            labelHidden
+            options={[
+              { label: "Select collection...", value: "" },
+              ...collections.map((c) => ({
+                label: `${c.title} (${c.productsCount ?? ""})`,
+                value: String(c.id),
+              })),
+            ]}
+            value={String(cond.value || "")}
+            onChange={(val) => updateRow(cond.id, "value", val)}
+          />
+        );
+      case "type":
+        return (
+          <Select
+            label="Value"
+            labelHidden
+            options={[
+              { label: "Select product type...", value: "" },
+              ...productTypes.map((t) => ({ label: String(t), value: String(t) })),
+            ]}
+            value={String(cond.value || "")}
+            onChange={(val) => updateRow(cond.id, "value", val)}
+          />
+        );
+      case "vendor":
+        return (
+          <Select
+            label="Value"
+            labelHidden
+            options={[
+              { label: "Select vendor...", value: "" },
+              ...vendors.map((v) => ({ label: String(v), value: String(v) })),
+            ]}
+            value={String(cond.value || "")}
+            onChange={(val) => updateRow(cond.id, "value", val)}
+          />
+        );
+      case "tag":
+        return (
+          <Select
+            label="Value"
+            labelHidden
+            options={[
+              { label: "Select tag...", value: "" },
+              ...tags.map((t) => ({ label: String(t), value: String(t) })),
+            ]}
+            value={String(cond.value || "")}
+            onChange={(val) => updateRow(cond.id, "value", val)}
+          />
+        );
+      case "inventory_total":
+      case "price":
+        return (
+          <TextField
+            label="Value"
+            labelHidden
+            type="number"
+            placeholder={cond.field === "price" ? "e.g. 49.99" : "e.g. 10"}
+            value={String(cond.value || "")}
+            onChange={(val) => updateRow(cond.id, "value", val)}
+            autoComplete="off"
+          />
+        );
+      default:
+        // title / sku
+        return (
+          <TextField
+            label="Value"
+            labelHidden
+            placeholder="e.g. shirt, SKU-101..."
+            value={String(cond.value || "")}
+            onChange={(val) => updateRow(cond.id, "value", val)}
+            autoComplete="off"
+          />
+        );
+    }
+  };
+
+  const activeCount = conditions.filter((c) => c.value !== "").length;
 
   return (
     <Card>
       <BlockStack gap="400">
         <InlineStack align="space-between" blockAlign="center">
           <Text variant="headingMd" as="h3">
-            Filter Products
+            Conditions
           </Text>
-          {activeFilterCount > 0 && (
+          {activeCount > 0 && (
             <Button variant="plain" onClick={handleClearAll}>
-              Clear all ({activeFilterCount})
+              Clear all ({activeCount})
             </Button>
           )}
         </InlineStack>
 
-        <Box padding="200" background="bg-surface-secondary" borderRadius="200">
-          <BlockStack gap="300">
-            <Text variant="bodySm" fontWeight="bold">
-              Match Logic:
-            </Text>
-            <InlineStack gap="400">
-              <RadioButton
-                label="Match ALL selected filters (AND)"
-                checked={logic === "AND"}
-                id="logic-and"
-                name="logic"
-                onChange={() => handleFieldChange("logic", "AND")}
-              />
-              <RadioButton
-                label="Match ANY selected filter (OR)"
-                checked={logic === "OR"}
-                id="logic-or"
-                name="logic"
-                onChange={() => handleFieldChange("logic", "OR")}
-              />
-            </InlineStack>
-          </BlockStack>
-        </Box>
-
-        <div className="responsive-filter-grid">
-          <div>
-            <Select
-              label="Collection"
-              options={[
-                { label: "All Collections", value: "" },
-                ...collections.map((c) => ({
-                  label: `${c.title} (${c.productsCount ?? ""})`,
-                  value: String(c.id),
-                })),
-              ]}
-              value={String(collectionId || "")}
-              onChange={(val) => handleFieldChange("collectionId", val)}
+        {/* Top Match Logic Selector (like screenshot) */}
+        <InlineStack gap="400" blockAlign="center" wrap>
+          <Text variant="bodyMd" tone="subdued">
+            Products must match:
+          </Text>
+          <InlineStack gap="400">
+            <RadioButton
+              label="all conditions"
+              checked={logic === "AND"}
+              id="logic-all"
+              name="logic"
+              onChange={() => handleLogicChange("AND")}
             />
-          </div>
-
-          <div>
-            <Select
-              label="Product Type"
-              options={[
-                { label: "All Types", value: "" },
-                ...productTypes.map((t) => ({ label: String(t), value: String(t) })),
-              ]}
-              value={String(productType || "")}
-              onChange={(val) => handleFieldChange("productType", val)}
+            <RadioButton
+              label="any condition"
+              checked={logic === "OR"}
+              id="logic-any"
+              name="logic"
+              onChange={() => handleLogicChange("OR")}
             />
-          </div>
+          </InlineStack>
+        </InlineStack>
 
-          <div>
-            <Select
-              label="Vendor"
-              options={[
-                { label: "All Vendors", value: "" },
-                ...vendors.map((v) => ({ label: String(v), value: String(v) })),
-              ]}
-              value={String(vendor || "")}
-              onChange={(val) => handleFieldChange("vendor", val)}
-            />
-          </div>
+        <Divider />
 
-          <div>
-            <Select
-              label="Tag"
-              options={[
-                { label: "All Tags", value: "" },
-                ...tags.map((t) => ({ label: String(t), value: String(t) })),
-              ]}
-              value={String(tag || "")}
-              onChange={(val) => handleFieldChange("tag", val)}
-            />
-          </div>
+        {/* Condition Rows */}
+        <BlockStack gap="300">
+          {conditions.map((cond) => (
+            <div
+              key={cond.id}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "10px",
+                flexWrap: "wrap",
+                background: "#f8f9fb",
+                padding: "10px 12px",
+                borderRadius: "8px",
+                border: "1px solid #e1e3e5",
+              }}
+            >
+              {/* 1. Field Selector */}
+              <div style={{ width: "160px", flexGrow: 1, minWidth: "140px" }}>
+                <Select
+                  label="Condition Field"
+                  labelHidden
+                  options={[
+                    { label: "Tag", value: "tag" },
+                    { label: "Product type", value: "type" },
+                    { label: "Vendor", value: "vendor" },
+                    { label: "Collection", value: "collection" },
+                    { label: "Title / SKU", value: "title" },
+                    { label: "Inventory stock", value: "inventory_total" },
+                    { label: "Price", value: "price" },
+                  ]}
+                  value={cond.field}
+                  onChange={(val) => updateRow(cond.id, "field", val)}
+                />
+              </div>
 
-          <div>
-            <TextField
-              label="Search Title or SKU"
-              value={String(search || "")}
-              onChange={(val) => handleFieldChange("search", val)}
-              placeholder="e.g. shirt, SKU-101..."
-              clearButton
-              onClearButtonClick={() => handleFieldChange("search", "")}
-              autoComplete="off"
-            />
-          </div>
+              {/* 2. Operator Selector */}
+              <div style={{ width: "160px", flexGrow: 1, minWidth: "140px" }}>
+                <Select
+                  label="Condition Operator"
+                  labelHidden
+                  options={getOperatorsForField(cond.field)}
+                  value={cond.operator}
+                  onChange={(val) => updateRow(cond.id, "operator", val)}
+                />
+              </div>
+
+              {/* 3. Value Selector / Input */}
+              <div style={{ width: "220px", flexGrow: 2, minWidth: "180px" }}>
+                {renderValueInput(cond)}
+              </div>
+
+              {/* 4. Delete Button */}
+              <div>
+                <Button
+                  icon={DeleteIcon}
+                  variant="tertiary"
+                  tone="critical"
+                  onClick={() => removeRow(cond.id)}
+                  accessibilityLabel="Remove condition"
+                />
+              </div>
+            </div>
+          ))}
+        </BlockStack>
+
+        {/* Add Condition Button */}
+        <div>
+          <Button icon={PlusIcon} onClick={addRow}>
+            Add another condition
+          </Button>
         </div>
-
-        {activeFilterCount > 0 && (
-          <>
-            <Divider />
-            <InlineStack gap="200" wrap align="start" blockAlign="center">
-              <Text variant="bodySm" tone="subdued">
-                Active:
-              </Text>
-              {collectionId && (
-                <Tag onRemove={() => handleFieldChange("collectionId", "")}>
-                  {`Collection: ${
-                    collections.find((c) => String(c.id) === String(collectionId))?.title ||
-                    collectionId
-                  }`}
-                </Tag>
-              )}
-              {productType && (
-                <Tag onRemove={() => handleFieldChange("productType", "")}>
-                  {`Type: ${productType}`}
-                </Tag>
-              )}
-              {vendor && (
-                <Tag onRemove={() => handleFieldChange("vendor", "")}>
-                  {`Vendor: ${vendor}`}
-                </Tag>
-              )}
-              {tag && (
-                <Tag onRemove={() => handleFieldChange("tag", "")}>
-                  {`Tag: ${tag}`}
-                </Tag>
-              )}
-              {search && (
-                <Tag onRemove={() => handleFieldChange("search", "")}>
-                  {`Search: "${search}"`}
-                </Tag>
-              )}
-            </InlineStack>
-          </>
-        )}
       </BlockStack>
     </Card>
   );
